@@ -3,7 +3,6 @@ package com.sumiri.gss.ui
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.Settings
@@ -12,9 +11,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -26,7 +23,7 @@ import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Folder
-import androidx.compose.material.icons.filled.InsertDriveFile
+import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -38,9 +35,12 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.core.net.toUri
+import com.sumiri.gss.R
 import com.sumiri.gss.data.model.RemoteFileItem
 import com.sumiri.gss.data.model.RemoteServer
 import com.sumiri.gss.data.model.SyncTask
@@ -50,6 +50,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
 import java.util.Locale
+import kotlin.math.ln
+import kotlin.math.pow
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -67,8 +69,8 @@ fun FileManagerScreen(
     onActivePaneChange: (Int) -> Unit,
     onTaskCreated: (SyncTask) -> Unit,
     onDismissCreateTaskDialog: () -> Unit,
-    onNavigateToHome: () -> Unit = {},
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onNavigateToHome: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
@@ -89,6 +91,7 @@ fun FileManagerScreen(
         activeToast = toast
         toast.show()
         coroutineScope.launch {
+            @Suppress("DEPRECATION") // 用 Long 毫秒版本的 delay 是为了避免额外引入 kotlin.time 依赖
             delay(1000L)
             if (activeToast == toast) {
                 toast.cancel()
@@ -98,6 +101,16 @@ fun FileManagerScreen(
 
     // 刷新计数器
     var refreshCounter by remember { mutableIntStateOf(0) }
+
+    // 在 Composable 作用域内提前解析字符串资源。
+    // 协程内不允许调用 stringResource（@Composable），
+    // 也不应在协程内通过 LocalContext 取资源值（会触发 lint: Querying resource values using LocalContext.current）。
+    val msgRemoteError = stringResource(R.string.fm_remote_error)                              // 读取远端目录失败
+    val msgCopyingToRemoteFmt = stringResource(R.string.fm_toast_copying_to_remote)            // 正在复制到远端: %1$s...
+    val msgCopiedToRemoteFmt = stringResource(R.string.fm_toast_copied_to_remote)              // 已成功复制到远端: %1$s
+    val msgCopiedToLocalFmt = stringResource(R.string.fm_toast_copying_to_local)               // 正在复制到本地: %1$s...
+    val msgCopyToLocalDoneFmt = stringResource(R.string.fm_toast_copied_to_local)              // 已成功复制到本地: %1$s
+    val msgRemoteNeedCopyFirst = stringResource(R.string.fm_toast_remote_need_copy_first)      // 远端文件需先复制到本地才能打开
 
     // 存储权限检查与申请 launcher
     var hasStoragePermission by remember {
@@ -127,14 +140,16 @@ fun FileManagerScreen(
 
     // 系统返回手势/按键拦截逻辑
     BackHandler {
-        if (activePane == 0 && currentLocalDir.parentFile != null && currentLocalDir != rootDir) {
-            onLocalDirChange(currentLocalDir.parentFile ?: rootDir)
-        } else if (activePane == 1 && currentRemotePath.isNotBlank()) {
-            val lastSlash = currentRemotePath.lastIndexOf('/')
-            val newRemote = if (lastSlash > 0) currentRemotePath.substring(0, lastSlash) else ""
-            onRemotePathChange(newRemote)
-        } else {
-            onNavigateToHome()
+        when {
+            activePane == 0 && currentLocalDir.parentFile != null && currentLocalDir != rootDir -> {
+                onLocalDirChange(currentLocalDir.parentFile ?: rootDir)
+            }
+            activePane == 1 && currentRemotePath.isNotBlank() -> {
+                val lastSlash = currentRemotePath.lastIndexOf('/')
+                val newRemote = if (lastSlash > 0) currentRemotePath.substring(0, lastSlash) else ""
+                onRemotePathChange(newRemote)
+            }
+            else -> onNavigateToHome()
         }
     }
 
@@ -162,20 +177,18 @@ fun FileManagerScreen(
     var isRemoteLoading by remember { mutableStateOf(false) }
     var remoteError by remember { mutableStateOf<String?>(null) }
 
-    val effectiveShareName = remember(shareName) { shareName.ifBlank { "D$" } }
-
     // 自动加载远端目录
-    LaunchedEffect(server, effectiveShareName, currentRemotePath, showHiddenFiles, refreshCounter) {
+    LaunchedEffect(server, shareName, currentRemotePath, showHiddenFiles, refreshCounter) {
         if (server.baseUrl.isNotBlank()) {
             isRemoteLoading = true
             remoteError = null
-            val res = smbClient.listRemoteFiles(server, effectiveShareName, currentRemotePath)
+            val res = smbClient.listRemoteFiles(server, shareName, currentRemotePath)
             res.onSuccess { list ->
                 remoteFiles = list
                     .filter { item -> showHiddenFiles || !isHiddenFile(item.name) }
                     .sortedWith(compareBy({ !it.isDirectory }, { it.name.lowercase() }))
             }.onFailure { err ->
-                remoteError = err.message ?: "读取远端目录失败"
+                remoteError = err.message ?: msgRemoteError // 读取远端目录失败
             }
             isRemoteLoading = false
         }
@@ -198,7 +211,7 @@ fun FileManagerScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            "读取存储中的游戏存档需要授予读取权限",
+                            stringResource(R.string.fm_permission_msg), // 读取存储中的文件需要授予读取权限
                             style = MaterialTheme.typography.bodySmall,
                             modifier = Modifier.weight(1f)
                         )
@@ -207,7 +220,7 @@ fun FileManagerScreen(
                                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                                     val intent = Intent(
                                         Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
-                                        Uri.parse("package:${context.packageName}")
+                                        "package:${context.packageName}".toUri()
                                     )
                                     context.startActivity(intent)
                                 } else {
@@ -220,7 +233,7 @@ fun FileManagerScreen(
                                 }
                             }
                         ) {
-                            Text("去授权", style = MaterialTheme.typography.bodySmall)
+                            Text(stringResource(R.string.fm_grant_permission), style = MaterialTheme.typography.bodySmall) // 去授权
                         }
                     }
                 }
@@ -248,11 +261,11 @@ fun FileManagerScreen(
                             ) {
                                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null, modifier = Modifier.size(14.dp))
                                 Spacer(modifier = Modifier.width(2.dp))
-                                Text("返回", style = MaterialTheme.typography.labelSmall)
+                                Text(stringResource(R.string.fm_back), style = MaterialTheme.typography.labelSmall) // 返回
                             }
                         }
                         Text(
-                            text = "本地路径: ${currentLocalDir.absolutePath}",
+                            text = stringResource(R.string.fm_local_path_prefix) + currentLocalDir.absolutePath, // 本地路径: 
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.primary,
                             maxLines = 1,
@@ -272,11 +285,11 @@ fun FileManagerScreen(
                             ) {
                                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null, modifier = Modifier.size(14.dp))
                                 Spacer(modifier = Modifier.width(2.dp))
-                                Text("返回", style = MaterialTheme.typography.labelSmall)
+                                Text(stringResource(R.string.fm_back), style = MaterialTheme.typography.labelSmall) // 返回
                             }
                         }
                         Text(
-                            text = "远端路径: /${currentRemotePath}",
+                            text = stringResource(R.string.fm_remote_path_prefix) + currentRemotePath, // 远端路径: /
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.primary,
                             maxLines = 1,
@@ -357,7 +370,11 @@ fun FileManagerScreen(
                 ) {
                     FilePaneListView(
                         items = localFiles,
-                        emptyText = if (hasStoragePermission) "目录为空" else "请先授权",
+                        emptyText = if (hasStoragePermission) {
+                            stringResource(R.string.fm_local_empty) // 目录为空
+                        } else {
+                            stringResource(R.string.fm_need_permission) // 请先授权
+                        },
                         isLocalPane = true,
                         activeItemForMenu = itemForMenu,
                         onItemClick = { item ->
@@ -376,15 +393,15 @@ fun FileManagerScreen(
                         onCopyClick = { item ->
                             itemForMenu = null
                             coroutineScope.launch {
-                                showFastToast("正在复制到远端: ${item.name}...")
+                                showFastToast(msgCopyingToRemoteFmt.format(item.name)) // 正在复制到远端: %1$s...
                                 val targetRemotePath = if (currentRemotePath.isEmpty()) item.name else "$currentRemotePath/${item.name}"
                                 val file = File(item.path)
                                 if (file.isFile) {
                                     file.inputStream().use { input ->
-                                        smbClient.uploadFile(server, effectiveShareName, targetRemotePath, input)
+                                        smbClient.uploadFile(server, shareName, targetRemotePath, input)
                                     }
                                 }
-                                showFastToast("已成功复制到远端: ${item.name}")
+                                showFastToast(msgCopiedToRemoteFmt.format(item.name)) // 已成功复制到远端: %1$s
                                 refreshCounter++
                             }
                         },
@@ -463,7 +480,7 @@ fun FileManagerScreen(
                     when {
                         server.baseUrl.isBlank() -> {
                             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                Text("未配置 SMB IP", style = MaterialTheme.typography.bodySmall)
+                                Text(stringResource(R.string.fm_remote_not_configured), style = MaterialTheme.typography.bodySmall) // 未配置 SMB IP
                             }
                         }
                         isRemoteLoading -> {
@@ -484,7 +501,7 @@ fun FileManagerScreen(
                         else -> {
                             FilePaneListView(
                                 items = remoteFiles,
-                                emptyText = "远端目录为空",
+                                emptyText = stringResource(R.string.fm_remote_empty), // 远端目录为空
                                 isLocalPane = false,
                                 activeItemForMenu = itemForMenu,
                                 onItemClick = { item ->
@@ -498,17 +515,19 @@ fun FileManagerScreen(
                                 onDismissMenu = { itemForMenu = null },
                                 onOpenWithClick = {
                                     itemForMenu = null
-                                    showFastToast("远端文件需先复制到本地才能打开")
+                                    showFastToast(
+                                        msgRemoteNeedCopyFirst // 远端文件需先复制到本地才能打开
+                                    )
                                 },
                                 onCopyClick = { item ->
                                     itemForMenu = null
                                     coroutineScope.launch {
-                                        showFastToast("正在复制到本地: ${item.name}...")
+                                        showFastToast(msgCopiedToLocalFmt.format(item.name)) // 正在复制到本地: %1$s...
                                         val targetLocalFile = File(currentLocalDir, item.name)
                                         targetLocalFile.outputStream().use { output ->
-                                            smbClient.downloadFile(server, effectiveShareName, item.path, output)
+                                            smbClient.downloadFile(server, shareName, item.path, output)
                                         }
-                                        showFastToast("已成功复制到本地: ${item.name}")
+                                        showFastToast(msgCopyToLocalDoneFmt.format(item.name)) // 已成功复制到本地: %1$s
                                         refreshCounter++
                                     }
                                 },
@@ -528,7 +547,7 @@ fun FileManagerScreen(
                 .align(Alignment.BottomEnd)
                 .padding(16.dp)
         ) {
-            Icon(Icons.Default.CreateNewFolder, contentDescription = "新建文件夹")
+            Icon(Icons.Default.CreateNewFolder, contentDescription = stringResource(R.string.fm_new_folder)) // 新建文件夹
         }
     }
 
@@ -544,7 +563,7 @@ fun FileManagerScreen(
                         File(currentLocalDir, folderName).mkdirs()
                     } else {
                         val remoteFolderPath = if (currentRemotePath.isEmpty()) folderName else "$currentRemotePath/$folderName"
-                        smbClient.createDirectory(server, effectiveShareName, remoteFolderPath)
+                        smbClient.createDirectory(server, shareName, remoteFolderPath)
                     }
                     refreshCounter++
                 }
@@ -575,12 +594,12 @@ fun FileManagerScreen(
                 showRenameDialog = false
                 itemForMenu = null
             },
-            title = { Text("重命名 '${targetItem.name}'") },
+            title = { Text(stringResource(R.string.fm_rename_dialog_title, targetItem.name)) }, // 重命名 'xxx'
             text = {
                 OutlinedTextField(
                     value = newNameInput,
                     onValueChange = { newNameInput = it },
-                    label = { Text("新名称") },
+                    label = { Text(stringResource(R.string.fm_rename_label)) }, // 新名称
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -596,7 +615,7 @@ fun FileManagerScreen(
                                     val newFile = File(oldFile.parentFile, newName)
                                     oldFile.renameTo(newFile)
                                 } else {
-                                    smbClient.renameItem(server, effectiveShareName, targetItem.path, newName, targetItem.isDirectory)
+                                    smbClient.renameItem(server, shareName, targetItem.path, newName, targetItem.isDirectory)
                                 }
                                 refreshCounter++
                                 showRenameDialog = false
@@ -605,7 +624,7 @@ fun FileManagerScreen(
                         }
                     }
                 ) {
-                    Text("确定")
+                    Text(stringResource(R.string.common_confirm)) // 确定
                 }
             },
             dismissButton = {
@@ -613,7 +632,7 @@ fun FileManagerScreen(
                     showRenameDialog = false
                     itemForMenu = null
                 }) {
-                    Text("取消")
+                    Text(stringResource(R.string.common_cancel)) // 取消
                 }
             }
         )
@@ -627,25 +646,24 @@ fun FileManagerScreen(
                 showDeleteDialog = false
                 itemForMenu = null
             },
-            title = { Text("确认删除") },
-            text = { Text("确定要删除 '${targetItem.name}' 吗？此操作无法撤销。") },
+            title = { Text(stringResource(R.string.fm_delete_dialog_title)) }, // 确认删除
+            text = { Text(stringResource(R.string.fm_delete_dialog_message, targetItem.name)) }, // 确定要删除 'xxx' 吗？此操作无法撤销。
             confirmButton = {
                 TextButton(
                     onClick = {
                         showDeleteDialog = false
-                        val deletingItem = targetItem
                         itemForMenu = null
                         coroutineScope.launch {
                             if (isLocal) {
-                                File(deletingItem.path).deleteRecursively()
+                                File(targetItem.path).deleteRecursively()
                             } else {
-                                smbClient.deleteItem(server, effectiveShareName, deletingItem.path, deletingItem.isDirectory)
+                                smbClient.deleteItem(server, shareName, targetItem.path, targetItem.isDirectory)
                             }
                             refreshCounter++
                         }
                     }
                 ) {
-                    Text("确定删除", color = MaterialTheme.colorScheme.error)
+                    Text(stringResource(R.string.fm_delete_confirm), color = MaterialTheme.colorScheme.error) // 确定删除
                 }
             },
             dismissButton = {
@@ -653,7 +671,7 @@ fun FileManagerScreen(
                     showDeleteDialog = false
                     itemForMenu = null
                 }) {
-                    Text("取消")
+                    Text(stringResource(R.string.common_cancel)) // 取消
                 }
             }
         )
@@ -662,18 +680,21 @@ fun FileManagerScreen(
 
 private fun isHiddenFile(name: String): Boolean {
     val upper = name.uppercase()
+    // 使用 raw 字符串或普通字符串时，$ 会被当作模板起始符，因此 "$RECYCLE" 里的 $ 必须转义
+    val recycleDollar = "$" + "RECYCLE"
     return name.startsWith(".") ||
             upper.startsWith("%RECYCLE") ||
-            upper.startsWith("\$RECYCLE") ||
+            upper.startsWith(recycleDollar) ||
             upper == "SYSTEM VOLUME INFORMATION" ||
             upper == "THUMBS.DB"
 }
 
 private fun formatFileSize(bytes: Long): String {
     if (bytes < 1024) return "$bytes B"
-    val exp = (Math.log(bytes.toDouble()) / Math.log(1024.0)).toInt().coerceAtMost(3)
+    // 使用 kotlin.math：ln() 是自然对数（等价于 Math.log），log(x, base) 是带底数版本
+    val exp = (ln(bytes.toDouble()) / ln(1024.0)).toInt().coerceAtMost(3)
     val pre = "KMGT"[exp - 1]
-    val value = bytes / Math.pow(1024.0, exp.toDouble())
+    val value = bytes / 1024.0.pow(exp.toDouble())
     return String.format(Locale.US, "%.1f %cB", value, pre)
 }
 
@@ -718,7 +739,7 @@ private fun FilePaneListView(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(
-                            imageVector = if (item.isDirectory) Icons.Default.Folder else Icons.Default.InsertDriveFile,
+                            imageVector = if (item.isDirectory) Icons.Default.Folder else Icons.AutoMirrored.Filled.InsertDriveFile,
                             contentDescription = null,
                             modifier = Modifier.size(18.dp),
                             tint = if (item.isDirectory) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
@@ -753,23 +774,34 @@ private fun FilePaneListView(
                         ) {
                             if (!item.isDirectory && isLocalPane) {
                                 DropdownMenuItem(
-                                    text = { Text("打开方式") },
+                                    text = { Text(stringResource(R.string.fm_menu_open_with)) }, // 打开方式
                                     leadingIcon = { Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null) },
                                     onClick = { onOpenWithClick(item) }
                                 )
                             }
                             DropdownMenuItem(
-                                text = { Text(if (isLocalPane) "复制 >" else "< 复制") },
+                                text = {
+                                    Text( // 复制 >
+                                        stringResource(
+                                            if (isLocalPane) R.string.fm_menu_copy_to_remote else R.string.fm_menu_copy_to_local
+                                        )
+                                    )
+                                },
                                 leadingIcon = { Icon(Icons.Default.ContentCopy, contentDescription = null) },
                                 onClick = { onCopyClick(item) }
                             )
                             DropdownMenuItem(
-                                text = { Text("重命名") },
+                                text = { Text(stringResource(R.string.common_rename)) }, // 重命名
                                 leadingIcon = { Icon(Icons.Default.Edit, contentDescription = null) },
                                 onClick = onRenameClick
                             )
                             DropdownMenuItem(
-                                text = { Text("删除", color = MaterialTheme.colorScheme.error) },
+                                text = {
+                                    Text(
+                                        text = stringResource(R.string.common_delete), // 删除
+                                        color = MaterialTheme.colorScheme.error
+                                    )
+                                },
                                 leadingIcon = { Icon(Icons.Default.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
                                 onClick = onDeleteClick
                             )
@@ -792,12 +824,12 @@ private fun NewFolderDialog(
 
     AlertDialog(
         onDismissRequest = { onDismiss() },
-        title = { Text(if (activePane == 0) "新建本地文件夹" else "新建远端文件夹") },
+        title = { Text(stringResource(if (activePane == 0) R.string.fm_new_local_folder_title else R.string.fm_new_remote_folder_title)) }, // 新建本地文件夹 / 新建远端文件夹
         text = {
             OutlinedTextField(
                 value = folderName,
                 onValueChange = { folderName = it },
-                label = { Text("文件夹名称") },
+                label = { Text(stringResource(R.string.fm_new_folder_label)) }, // 文件夹名称
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
@@ -810,12 +842,12 @@ private fun NewFolderDialog(
                     }
                 }
             ) {
-                Text("创建")
+                Text(stringResource(R.string.fm_create)) // 创建
             }
         },
         dismissButton = {
             TextButton(onClick = { onDismiss() }) {
-                Text("取消")
+                Text(stringResource(R.string.common_cancel)) // 取消
             }
         }
     )
@@ -843,14 +875,14 @@ private fun CreateTaskDialog(
 
     AlertDialog(
         onDismissRequest = { onDismiss() },
-        title = { Text("创建 Task ID 映射规则") },
+        title = { Text(stringResource(R.string.fm_create_mapping_title)) }, // 创建文件映射规则
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 OutlinedTextField(
                     value = currentLocalPath,
                     onValueChange = {},
                     readOnly = true,
-                    label = { Text("映射当前本地路径") },
+                    label = { Text(stringResource(R.string.fm_create_mapping_local_label)) }, // 映射当前本地路径
                     modifier = Modifier.fillMaxWidth()
                 )
 
@@ -858,15 +890,15 @@ private fun CreateTaskDialog(
                     value = currentRemotePath,
                     onValueChange = {},
                     readOnly = true,
-                    label = { Text("映射当前远端路径") },
+                    label = { Text(stringResource(R.string.fm_create_mapping_remote_label)) }, // 映射当前远端路径
                     modifier = Modifier.fillMaxWidth()
                 )
 
                 OutlinedTextField(
                     value = taskId,
                     onValueChange = { taskId = it },
-                    label = { Text("Task ID (虚拟任务名称)") },
-                    placeholder = { Text("如: Celeste") },
+                    label = { Text(stringResource(R.string.fm_create_mapping_name_label)) }, // 映射任务名称
+                    placeholder = { Text(stringResource(R.string.fm_create_mapping_name_placeholder)) }, // 如: Galgame
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -888,12 +920,12 @@ private fun CreateTaskDialog(
                     }
                 }
             ) {
-                Text("确定映射")
+                Text(stringResource(R.string.fm_create_mapping_confirm)) // 确定映射
             }
         },
         dismissButton = {
             TextButton(onClick = { onDismiss() }) {
-                Text("取消")
+                Text(stringResource(R.string.common_cancel)) // 取消
             }
         }
     )

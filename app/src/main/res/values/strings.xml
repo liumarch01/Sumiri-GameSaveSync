@@ -1,12 +1,160 @@
-<resources>
+<resources><!-- 中文翻译 -->
     <string name="app_name">GameSS</string>
     <string name="app_full_name">GameSaveSync (GameSS)</string>
     <string name="tab_home">主页</string>
-    <string name="tab_file_manager">文件管理&amp;映射</string>
-    <string name="tab_settings">系统设置</string>
+    <string name="tab_file_manager">文件管理</string>
+    <string name="tab_settings">设置</string>
+
+    <string name="title_home">GameSS主页</string>
+    <string name="title_file_manager">文件管理&amp;映射</string>
+    <string name="title_settings">系统设置</string>
+    
     <string name="btn_push">推送</string>
     <string name="btn_sync">同步</string>
-    <string name="lang_chinese">简体中文 (默认)</string>
-    <string name="lang_english">English</string>
-    <string name="lang_japanese">日本語</string>
+    <string name="lang_chinese">简体中文</string>
+    <string name="lang_english">English (英文)</string>
+    <string name="lang_japanese">日本語 (日语)</string>
+
+    <string name="tip_no_rules">当前无任何规则，请先在【文件管理】中添加映射</string>
+    <string name="tip_no_ip">请先在【设置】中配置 Windows 电脑 IP 地址</string>
+    <string name="tip_testing_conn">正在测试远端存储连通性...</string>
+    <string name="tip_conn_failed">无法连接至远端存储服务: %1$s</string>
+    <string name="tip_both_changed">检测到本地与远端均有变动，请按需选择【推送】或【同步】</string>
+    <string name="tip_remote_changed">检测到远端有更新的存档变更 (%1$d 项)，建议执行【同步】</string>
+    <string name="tip_local_changed">检测到本地有未推送的最新存档 (%1$d 项)，建议执行【推送】</string>
+    <string name="tip_fully_synced">本地与远端存档完全同步，已是最新版本</string>
+    <string name="tip_all_tasks_mode">当前模式：全选所有任务</string>
+    <string name="log_ready">准备就绪。可在【文件管理&amp;映射】中添加更多游戏存档映射。</string>
+
+    <string name="common_cancel">取消</string>
+    <string name="common_confirm">确定</string>
+    <string name="common_close">关闭</string>
+    <string name="common_delete">删除</string>
+    <string name="common_rename">重命名</string>
+
+    <string name="connection_failed_unknown">无法连接</string>
+
+    <string name="main_action_add_mapping">添加映射</string>
+    <string name="main_action_reset">重置</string>
+    <string name="main_dialog_reset_config_title">重置配置</string>
+    <string name="main_dialog_reset_config_message">确定要清除保存的所有服务器与 Task ID 映射配置吗？此操作无法撤销！</string>
+    <string name="main_dialog_reset_confirm">确定重置</string>
+
+    <string name="home_current_task_label">当前任务 (点击管理/切换)</string>
+    <string name="home_no_rules_title">当前无任何映射规则</string>
+    <string name="home_no_rules_hint">请先在【文件管理&amp;映射】中添加规则</string>
+    <string name="home_all_tasks_title">所有任务 (%1$d 个)</string>
+    <string name="home_task_name_prefix">任务名称: </string>
+    <string name="home_task_local_prefix">本地目录: </string>
+    <string name="home_task_remote_prefix">远端目录: </string>
+    <string name="home_switch_task">切换任务</string>
+    <string name="home_refresh_status">重新检测状态</string>
+    <string name="home_push_progress">正在推送 (%1$d/%2$d): Task %3$s...</string>
+    <string name="home_push_failed">任务 %1$s 推送失败: %2$s</string>
+    <string name="home_pull_progress">正在拉取 (%1$d/%2$d): Task %3$s...</string>
+    <string name="home_pull_failed">任务 %1$s 同步失败: %2$s</string>
+    <string name="home_sync_log_title">同步实时日志</string>
+
+    <string name="home_task_manage_title">映射任务管理</string>
+    <string name="home_task_manage_empty">当前无任何规则，请先在【文件管理】中添加映射</string>
+    <string name="home_task_select_all">全选所有任务 (%1$d 个)</string>
+    <string name="home_task_rule_name_prefix">规则名称: </string>
+    <string name="home_task_local_prefix_short">本地: </string>
+    <string name="home_task_remote_prefix_short">远端: </string>
+    <string name="home_task_menu_rename">修改映射名称</string>
+    <string name="home_task_menu_delete">删除映射规则</string>
+
+    <string name="home_rename_task_title">修改任务名称</string>
+    <string name="home_rename_task_label">新的任务名称</string>
+    <string name="home_rename_task_confirm">确定保存</string>
+
+    <string name="home_delete_task_title">确认删除映射</string>
+    <string name="home_delete_task_message">"确定要删除映射任务 '%1$s' 吗？此操作无法撤销。"</string>
+    <string name="home_delete_task_confirm">确定删除</string>
+
+    <string name="fm_permission_msg">读取存储中的文件需要授予读取权限</string>
+    <string name="fm_grant_permission">去授权</string>
+    <string name="fm_back">返回</string>
+    <string name="fm_local_path_prefix">本地路径: </string>
+    <string name="fm_remote_path_prefix">远端路径: /</string>
+    <string name="fm_local_empty">目录为空</string>
+    <string name="fm_need_permission">请先授权</string>
+    <string name="fm_remote_not_configured">未配置 SMB IP</string>
+    <string name="fm_remote_empty">远端目录为空</string>
+    <string name="fm_remote_error">读取远端目录失败</string>
+    <string name="fm_menu_open_with">打开方式</string>
+    <string name="fm_menu_copy_to_remote">复制 &gt;</string>
+    <string name="fm_menu_copy_to_local">&lt; 复制</string>
+    <string name="fm_new_folder">新建文件夹</string>
+    <string name="fm_new_local_folder_title">新建本地文件夹</string>
+    <string name="fm_new_remote_folder_title">新建远端文件夹</string>
+    <string name="fm_new_folder_label">文件夹名称</string>
+    <string name="fm_create">创建</string>
+    <string name="fm_rename_dialog_title">"重命名 '%1$s'"</string>
+    <string name="fm_rename_label">新名称</string>
+    <string name="fm_delete_dialog_title">确认删除</string>
+    <string name="fm_delete_dialog_message">"确定要删除 '%1$s' 吗？此操作无法撤销。"</string>
+    <string name="fm_delete_confirm">确定删除</string>
+    <string name="fm_toast_copying_to_remote">正在复制到远端: %1$s...</string>
+    <string name="fm_toast_copied_to_remote">已成功复制到远端: %1$s</string>
+    <string name="fm_toast_copying_to_local">正在复制到本地: %1$s...</string>
+    <string name="fm_toast_copied_to_local">已成功复制到本地: %1$s</string>
+    <string name="fm_toast_remote_need_copy_first">远端文件需先复制到本地才能打开</string>
+    <string name="fm_create_mapping_title">创建文件映射规则</string>
+    <string name="fm_create_mapping_local_label">映射当前本地路径</string>
+    <string name="fm_create_mapping_remote_label">映射当前远端路径</string>
+    <string name="fm_create_mapping_name_label">映射任务名称</string>
+    <string name="fm_create_mapping_name_placeholder">如: Galgame</string>
+    <string name="fm_create_mapping_confirm">确定映射</string>
+
+    <string name="settings_protocol_smb_title">SMB协议配置</string>
+    <string name="settings_protocol_webdav_title">WebDAV协议配置</string>
+    <string name="settings_switch_protocol_hint">(切换)</string>
+    <string name="settings_smb_ip_label">远端IP地址</string>
+    <string name="settings_smb_ip_placeholder">例如: 192.168.78.91</string>
+    <string name="settings_smb_share_label">共享文件夹名称</string>
+    <string name="settings_smb_share_placeholder">例如: D$(整个D盘)或 GameSave</string>
+    <string name="settings_smb_user_label">用户名</string>
+    <string name="settings_smb_user_placeholder">例如: Administrator</string>
+    <string name="settings_smb_pass_label">账户密码</string>
+    <string name="settings_smb_pass_placeholder">无密码留空</string>
+    <string name="settings_webdav_url_label">WebDAV 服务器 URL</string>
+    <string name="settings_webdav_url_placeholder">例如: https://dav.example.com/dav/</string>
+    <string name="settings_webdav_user_label">WebDAV 账号</string>
+    <string name="settings_webdav_user_placeholder">例如: user@example.com</string>
+    <string name="settings_webdav_pass_label">WebDAV 密码/应用独立密码</string>
+    <string name="settings_test_connection">测试连接</string>
+    <string name="settings_testing">测试中...</string>
+    <string name="settings_testing_connection">正在测试连接...</string>
+    <string name="settings_connection_ok">连接成功！SMB 存储服务响应正常。</string>
+    <string name="settings_connection_failed">连接失败: %1$s</string>
+    <string name="settings_connection_check_config">请检查服务器配置</string>
+    <string name="settings_webdav_not_implemented">WebDAV 暂未实装网络传输框架</string>
+    <string name="settings_general">常规设置</string>
+    <string name="settings_show_hidden_title">显示隐藏文件</string>
+    <string name="settings_show_hidden_desc">在文件管理器中显示系统隐藏文件</string>
+    <string name="settings_theme_title">主题外观</string>
+    <string name="settings_theme_system">跟随系统</string>
+    <string name="settings_theme_light">浅色模式</string>
+    <string name="settings_theme_dark">深色模式</string>
+    <string name="settings_language_title">系统语言</string>
+    <string name="settings_about_title">关于 GameSaveSync</string>
+    <string name="settings_about_version">版本 %1$s</string>
+    <string name="settings_protocol_dialog_title">选择存储协议</string>
+    <string name="settings_protocol_smb">SMB (局域网)</string>
+    <string name="settings_protocol_webdav">WebDAV (网盘)</string>
+    <string name="settings_theme_dialog_title">选择主题外观</string>
+    <string name="settings_language_dialog_title">选择系统语言</string>
+    <string name="settings_about_version_label">版本号: %1$s</string>
+    <string name="settings_checking_update">正在查询 GitHub Releases...</string>
+    <string name="settings_check_update">检查更新</string>
+    <string name="settings_guide">使用指南</string>
+    <string name="settings_guide_title">使用指南</string>
+    <string name="settings_guide_back">返回关于页面</string>
+    <string name="settings_github_link">GitHub：GameSaveSync</string>
+    <string name="update_new_version">发现新版本: %1$s！点击此处下载。</string>
+    <string name="update_up_to_date">当前已是最新版本 (%1$s)</string>
+    <string name="update_failed_http">获取更新失败 (HTTP %1$d)</string>
+    <string name="update_failed">检查更新失败: %1$s</string>
+    <string name="update_failed_network">网络异常</string>
 </resources>

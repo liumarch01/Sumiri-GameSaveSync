@@ -21,7 +21,9 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import com.sumiri.gss.R
 import com.sumiri.gss.data.local.LocalFileEngine
 import com.sumiri.gss.data.model.RemoteServer
 import com.sumiri.gss.data.model.SyncTask
@@ -32,6 +34,9 @@ import kotlinx.coroutines.launch
 import java.io.File
 
 const val TASK_SYNC_ALL_ID = "SYNC_ALL"
+
+/** 自动检测结果状态，用于决定提示卡片上的图标 */
+private enum class AutoCheckState { NONE, ERROR, SYNCED, INFO }
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -45,12 +50,14 @@ fun HomeScreen(
     onTaskRenamed: (SyncTask, String) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val context = LocalContext.current
+    val context = LocalContext.current // 仅用于传给 SyncController / SMB 客户端，不在此读取字符串资源
     val coroutineScope = rememberCoroutineScope()
     val scrollState = rememberScrollState()
 
     var isOperating by remember { mutableStateOf(false) }
-    var logText by remember { mutableStateOf("准备就绪！可在【文件管理&映射】中添加更多游戏存档映射喵~") }
+    // stringResource 必须在 remember 的 lambda 之外调用（lambda 不是 @Composable 上下文）
+    val initialLogText = stringResource(R.string.log_ready) // 准备就绪。可在【文件管理&映射】中添加更多游戏存档映射。
+    var logText by remember { mutableStateOf(initialLogText) }
     var showTaskManageDialog by remember { mutableStateOf(false) }
 
     // 长按绑定的 Task 菜单项目
@@ -61,6 +68,8 @@ fun HomeScreen(
     // 自动检测与手动刷新 trigger
     var refreshTrigger by remember { mutableIntStateOf(0) }
     var autoCheckTip by remember { mutableStateOf<String?>(null) }
+    // 检测状态：用于选择状态图标（不再依赖提示文案内容判断）
+    var autoCheckState by remember { mutableStateOf(AutoCheckState.NONE) }
     var isSmbAvailable by remember { mutableStateOf(false) }
     var isCheckingDiff by remember { mutableStateOf(false) }
 
@@ -72,27 +81,48 @@ fun HomeScreen(
         taskList.find { it.id == activeTaskId } ?: taskList.firstOrNull()
     }
 
+    // 在 Composable 作用域内提前解析字符串资源。
+    // 协程（LaunchedEffect）内不允许调用 stringResource（@Composable），
+    // 也不应在协程内通过 LocalContext 取资源值（会触发 lint: Querying resource values using LocalContext.current）。
+    val msgNoRules = stringResource(R.string.tip_no_rules)                       // 当前无任何规则，请先在‘文件管理’中添加映射
+    val msgNoIp = stringResource(R.string.tip_no_ip)                             // 请先在【设置】中配置 Windows 电脑 IP 地址
+    val msgTestingConn = stringResource(R.string.tip_testing_conn)               // 正在测试远端存储连通性...
+    val msgConnFailedFmt = stringResource(R.string.tip_conn_failed)              // 无法连接至远端存储服务: %1$s
+    val msgUnknownReason = stringResource(R.string.connection_failed_unknown)    // 无法连接
+    val msgBothChanged = stringResource(R.string.tip_both_changed)               // 检测到本地与远端均有变动，请按需选择【推送】或【同步】
+    val msgRemoteChangedFmt = stringResource(R.string.tip_remote_changed)        // 检测到远端有更新的存档变更 (%1$d 项)，建议执行【同步】
+    val msgLocalChangedFmt = stringResource(R.string.tip_local_changed)          // 检测到本地有未推送的最新存档 (%1$d 项)，建议执行【推送】
+    val msgFullySynced = stringResource(R.string.tip_fully_synced)               // 本地与远端存档完全同步，已是最新版本
+    val msgPushProgressFmt = stringResource(R.string.home_push_progress)         // 正在推送 (%1$d/%2$d): Task %3$s...
+    val msgPushFailedFmt = stringResource(R.string.home_push_failed)             // 任务 %1$s 推送失败: %2$s
+    val msgPullProgressFmt = stringResource(R.string.home_pull_progress)         // 正在拉取 (%1$d/%2$d): Task %3$s...
+    val msgPullFailedFmt = stringResource(R.string.home_pull_failed)             // 任务 %1$s 同步失败: %2$s
+
     // 后台连通性预检与 3-Way 变动检测
     LaunchedEffect(currentTask, taskList, server, shareName, isSyncAllMode, refreshTrigger) {
         if (taskList.isEmpty()) {
-            autoCheckTip = "当前无任何规则，请先在‘文件管理’中添加映射"
+            autoCheckTip = msgNoRules
+            autoCheckState = AutoCheckState.INFO
             isSmbAvailable = false
             return@LaunchedEffect
         }
 
         if (server.baseUrl.isBlank()) {
-            autoCheckTip = "请先在【设置】中配置 Windows 电脑 IP 地址"
+            autoCheckTip = msgNoIp
+            autoCheckState = AutoCheckState.INFO
             isSmbAvailable = false
             return@LaunchedEffect
         }
 
         isCheckingDiff = true
-        autoCheckTip = "正在测试远端存储连通性..."
+        autoCheckTip = msgTestingConn
+        autoCheckState = AutoCheckState.INFO
 
         val testRes = smbClient.testConnection(server, shareName)
         if (testRes.isFailure || !testRes.getOrDefault(false)) {
-            val errReason = testRes.exceptionOrNull()?.message ?: "无法连接"
-            autoCheckTip = "无法连接至远端存储服务: $errReason"
+            val errReason = testRes.exceptionOrNull()?.message ?: msgUnknownReason
+            autoCheckTip = msgConnFailedFmt.format(errReason)
+            autoCheckState = AutoCheckState.ERROR
             isSmbAvailable = false
             isCheckingDiff = false
             return@LaunchedEffect
@@ -100,23 +130,35 @@ fun HomeScreen(
 
         isSmbAvailable = true
 
-        if (!isSyncAllMode && currentTask != null) {
-            val localDir = File(currentTask.localUri)
-            val localManifest = LocalFileEngine.generateManifest(currentTask.id, localDir)
-            val remoteManifest = smbClient.readManifest(server, shareName, currentTask.remotePath).getOrNull()
-            val diff3Way = DiffEngine.compare3Way(null, localManifest, remoteManifest)
+        if (currentTask != null || isSyncAllMode) {
+            val tasksToCheck = if (isSyncAllMode) taskList else listOfNotNull(currentTask)
+            var totalRemoteChanges = 0
+            var totalLocalChanges = 0
 
-            val hasRemoteChanges = diff3Way.pullDownload.isNotEmpty() || diff3Way.pullDeleteLocal.isNotEmpty()
-            val hasLocalChanges = diff3Way.pushUpload.isNotEmpty() || diff3Way.pushDeleteRemote.isNotEmpty()
+            for (taskItem in tasksToCheck) {
+                val localDir = File(taskItem.localUri)
+                val baseManifest = syncController.loadBaseManifest(context, taskItem.id)
+                val localManifest = LocalFileEngine.generateManifest(taskItem.id, localDir)
+                val remoteManifest = smbClient.readManifest(server, shareName, taskItem.remotePath).getOrNull()
+                val diff3Way = DiffEngine.compare3Way(baseManifest, localManifest, remoteManifest)
+
+                totalRemoteChanges += diff3Way.pullDownload.size + diff3Way.pullDeleteLocal.size
+                totalLocalChanges += diff3Way.pushUpload.size + diff3Way.pushDeleteRemote.size
+            }
+
+            val hasRemoteChanges = totalRemoteChanges > 0
+            val hasLocalChanges = totalLocalChanges > 0
 
             autoCheckTip = when {
-                hasRemoteChanges && hasLocalChanges -> "检测到本地与远端均有变动，请按需选择【推送】或【同步】"
-                hasRemoteChanges -> "检测到远端有更新的存档变更 (${diff3Way.pullDownload.size + diff3Way.pullDeleteLocal.size} 项)，建议执行【同步】"
-                hasLocalChanges -> "检测到本地有未推送的最新存档 (${diff3Way.pushUpload.size + diff3Way.pushDeleteRemote.size} 项)，建议执行【推送】"
-                else -> "本地与远端存档完全同步，已是最新版本"
+                hasRemoteChanges && hasLocalChanges -> msgBothChanged
+                hasRemoteChanges -> msgRemoteChangedFmt.format(totalRemoteChanges)
+                hasLocalChanges -> msgLocalChangedFmt.format(totalLocalChanges)
+                else -> msgFullySynced
             }
-        } else {
-            autoCheckTip = "当前模式：全选所有任务"
+            autoCheckState = when {
+                hasRemoteChanges || hasLocalChanges -> AutoCheckState.INFO
+                else -> AutoCheckState.SYNCED
+            }
         }
         isCheckingDiff = false
     }
@@ -124,8 +166,8 @@ fun HomeScreen(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .padding(16.dp)
-            .verticalScroll(scrollState),
+            .verticalScroll(scrollState)
+            .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         // 当前任务卡片
@@ -146,23 +188,40 @@ fun HomeScreen(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "当前任务 (点击管理/切换)",
+                        text = stringResource(R.string.home_current_task_label), // 当前任务 (点击管理/切换)
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.primary
                     )
                     Spacer(modifier = Modifier.height(4.dp))
                     if (taskList.isEmpty()) {
-                        Text("当前无任何映射规则", style = MaterialTheme.typography.titleLarge)
-                        Text("请先在【文件管理&映射】中添加规则", style = MaterialTheme.typography.bodySmall)
+                        Text(stringResource(R.string.home_no_rules_title), style = MaterialTheme.typography.titleLarge) // 当前无任何映射规则
+                        Text(stringResource(R.string.home_no_rules_hint), style = MaterialTheme.typography.bodySmall) // 请先在【文件管理&映射】中添加规则
                     } else if (isSyncAllMode) {
-                        Text("全选所有任务 (${taskList.size} 个)", style = MaterialTheme.typography.titleLarge)
+                        Text(
+                            text = stringResource(R.string.home_all_tasks_title, taskList.size), // 所有任务 (%1$d 个)
+                            style = MaterialTheme.typography.titleLarge
+                        )
                     } else if (currentTask != null) {
-                        Text("Task ID: ${currentTask.id}", style = MaterialTheme.typography.titleLarge)
-                        Text("本地路径: ${currentTask.localUri}", style = MaterialTheme.typography.bodySmall)
-                        Text("远端目录: ${server.baseUrl}/$shareName/${currentTask.remotePath}", style = MaterialTheme.typography.bodySmall)
+                        Text(
+                            text = stringResource(R.string.home_task_name_prefix) + currentTask.id, // 任务名称: 
+                            style = MaterialTheme.typography.titleLarge
+                        )
+                        Text(
+                            text = stringResource(R.string.home_task_local_prefix) + currentTask.localUri, // 本地目录: 
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                        Text(
+                            text = stringResource(R.string.home_task_remote_prefix) + // 远端目录: 
+                                "${server.baseUrl}/$shareName/${currentTask.remotePath}",
+                            style = MaterialTheme.typography.bodySmall
+                        )
                     }
                 }
-                Icon(Icons.AutoMirrored.Filled.List, contentDescription = "切换任务", tint = MaterialTheme.colorScheme.primary)
+                Icon(
+                    Icons.AutoMirrored.Filled.List,
+                    contentDescription = stringResource(R.string.home_switch_task), // 切换任务
+                    tint = MaterialTheme.colorScheme.primary
+                )
             }
         }
 
@@ -182,9 +241,9 @@ fun HomeScreen(
                         CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
                     } else {
                         Icon(
-                            imageVector = when {
-                                isError -> Icons.Default.ErrorOutline
-                                tipText.contains("同步") || tipText.contains("完全同步") -> Icons.Default.CheckCircle
+                            imageVector = when (autoCheckState) {
+                                AutoCheckState.ERROR -> Icons.Default.ErrorOutline
+                                AutoCheckState.SYNCED -> Icons.Default.CheckCircle
                                 else -> Icons.Default.Info
                             },
                             contentDescription = null,
@@ -205,7 +264,7 @@ fun HomeScreen(
                     ) {
                         Icon(
                             imageVector = Icons.Default.Refresh,
-                            contentDescription = "重新检测状态"
+                            contentDescription = stringResource(R.string.home_refresh_status) // 重新检测状态
                         )
                     }
                 }
@@ -225,9 +284,11 @@ fun HomeScreen(
                         for ((index, taskItem) in tasksToSync.withIndex()) {
                             val targetLocalDir = File(taskItem.localUri)
                             targetLocalDir.mkdirs()
-                            logText = "正在推送 (${index + 1}/${tasksToSync.size}): Task ${taskItem.id}..."
+                            logText = msgPushProgressFmt.format(index + 1, tasksToSync.size, taskItem.id) // 正在推送 (%1$d/%2$d): Task %3$s...
                             syncController.pushToSmb(context, taskItem, server, shareName, targetLocalDir).collect { progress ->
-                                logText = progress.error?.let { "任务 ${taskItem.id} 推送失败: $it" } ?: progress.statusText
+                                logText = progress.error?.let {
+                                    msgPushFailedFmt.format(taskItem.id, it) // 任务 %1$s 推送失败: %2$s
+                                } ?: progress.statusText
                             }
                         }
                         refreshTrigger++
@@ -241,7 +302,7 @@ fun HomeScreen(
             ) {
                 Icon(Icons.Default.CloudUpload, contentDescription = null)
                 Spacer(modifier = Modifier.width(8.dp))
-                Text("推送")
+                Text(stringResource(R.string.btn_push))
             }
 
             Button(
@@ -252,9 +313,11 @@ fun HomeScreen(
                         for ((index, taskItem) in tasksToSync.withIndex()) {
                             val targetLocalDir = File(taskItem.localUri)
                             targetLocalDir.mkdirs()
-                            logText = "正在拉取 (${index + 1}/${tasksToSync.size}): Task ${taskItem.id}..."
+                            logText = msgPullProgressFmt.format(index + 1, tasksToSync.size, taskItem.id) // 正在拉取 (%1$d/%2$d): Task %3$s...
                             syncController.pullFromSmb(context, taskItem, server, shareName, targetLocalDir).collect { progress ->
-                                logText = progress.error?.let { "任务 ${taskItem.id} 同步失败: $it" } ?: progress.statusText
+                                logText = progress.error?.let {
+                                    msgPullFailedFmt.format(taskItem.id, it) // 任务 %1$s 同步失败: %2$s
+                                } ?: progress.statusText
                             }
                         }
                         refreshTrigger++
@@ -268,11 +331,11 @@ fun HomeScreen(
             ) {
                 Icon(Icons.Default.CloudDownload, contentDescription = null)
                 Spacer(modifier = Modifier.width(8.dp))
-                Text("同步")
+                Text(stringResource(R.string.btn_sync))
             }
         }
 
-        Text("同步实时日志", style = MaterialTheme.typography.titleMedium)
+        Text(stringResource(R.string.home_sync_log_title), style = MaterialTheme.typography.titleMedium) // 同步实时日志
 
         Surface(
             modifier = Modifier
@@ -295,7 +358,7 @@ fun HomeScreen(
     if (showTaskManageDialog) {
         AlertDialog(
             onDismissRequest = { showTaskManageDialog = false },
-            title = { Text("映射任务管理") },
+            title = { Text(stringResource(R.string.home_task_manage_title)) }, // 映射任务管理
             text = {
                 if (taskList.isEmpty()) {
                     Box(
@@ -305,7 +368,7 @@ fun HomeScreen(
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = "当前无任何规则，请先在‘文件管理’中添加映射",
+                            text = stringResource(R.string.home_task_manage_empty), // 当前无任何规则，请先在‘文件管理’中添加映射
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -327,7 +390,7 @@ fun HomeScreen(
                                 }
                         ) {
                             Text(
-                                text = "全选所有任务 (${taskList.size} 个)",
+                                text = stringResource(R.string.home_task_select_all, taskList.size), // 全选所有任务 (%1$d 个)
                                 modifier = Modifier.padding(12.dp),
                                 style = MaterialTheme.typography.bodyMedium
                             )
@@ -354,9 +417,18 @@ fun HomeScreen(
                                         )
                                 ) {
                                     Column(modifier = Modifier.padding(12.dp)) {
-                                        Text("Task ID: ${task.id}", style = MaterialTheme.typography.titleSmall)
-                                        Text("本地: ${task.localUri}", style = MaterialTheme.typography.bodySmall)
-                                        Text("远端: ${task.remotePath}", style = MaterialTheme.typography.bodySmall)
+                                        Text(
+                                            text = stringResource(R.string.home_task_rule_name_prefix) + task.id, // 规则名称: 
+                                            style = MaterialTheme.typography.titleSmall
+                                        )
+                                        Text(
+                                            text = stringResource(R.string.home_task_local_prefix_short) + task.localUri, // 本地: 
+                                            style = MaterialTheme.typography.bodySmall
+                                        )
+                                        Text(
+                                            text = stringResource(R.string.home_task_remote_prefix_short) + task.remotePath, // 远端: 
+                                            style = MaterialTheme.typography.bodySmall
+                                        )
                                     }
                                 }
 
@@ -371,14 +443,19 @@ fun HomeScreen(
                                         onDismissRequest = { taskForMenu = null }
                                     ) {
                                         DropdownMenuItem(
-                                            text = { Text("修改 Task ID 名称") },
+                                            text = { Text(stringResource(R.string.home_task_menu_rename)) }, // 修改映射名称
                                             leadingIcon = { Icon(Icons.Default.Edit, contentDescription = null) },
                                             onClick = {
                                                 showRenameTaskDialog = true
                                             }
                                         )
                                         DropdownMenuItem(
-                                            text = { Text("删除映射任务", color = MaterialTheme.colorScheme.error) },
+                                            text = {
+                                                Text(
+                                                    text = stringResource(R.string.home_task_menu_delete), // 删除映射规则
+                                                    color = MaterialTheme.colorScheme.error
+                                                )
+                                            },
                                             leadingIcon = { Icon(Icons.Default.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
                                             onClick = {
                                                 showDeleteConfirmDialog = true
@@ -393,7 +470,7 @@ fun HomeScreen(
             },
             confirmButton = {
                 TextButton(onClick = { showTaskManageDialog = false }) {
-                    Text("关闭")
+                    Text(stringResource(R.string.common_close)) // 关闭
                 }
             }
         )
@@ -409,12 +486,12 @@ fun HomeScreen(
                 showRenameTaskDialog = false
                 taskForMenu = null
             },
-            title = { Text("修改 Task ID") },
+            title = { Text(stringResource(R.string.home_rename_task_title)) }, // 修改任务名称
             text = {
                 OutlinedTextField(
                     value = newTaskIdInput,
                     onValueChange = { newTaskIdInput = it },
-                    label = { Text("新 Task ID 名称") },
+                    label = { Text(stringResource(R.string.home_rename_task_label)) }, // 新的任务名称
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -429,7 +506,7 @@ fun HomeScreen(
                         }
                     }
                 ) {
-                    Text("确定保存")
+                    Text(stringResource(R.string.home_rename_task_confirm)) // 确定保存
                 }
             },
             dismissButton = {
@@ -437,7 +514,7 @@ fun HomeScreen(
                     showRenameTaskDialog = false
                     taskForMenu = null
                 }) {
-                    Text("取消")
+                    Text(stringResource(R.string.common_cancel)) // 取消
                 }
             }
         )
@@ -451,8 +528,8 @@ fun HomeScreen(
                 showDeleteConfirmDialog = false
                 taskForMenu = null
             },
-            title = { Text("确认删除映射") },
-            text = { Text("确定要删除映射任务 '${targetTask.id}' 吗？此操作无法撤销。") },
+            title = { Text(stringResource(R.string.home_delete_task_title)) }, // 确认删除映射
+            text = { Text(stringResource(R.string.home_delete_task_message, targetTask.id)) }, // 确定要删除映射任务 'xxx' 吗？此操作无法撤销。
             confirmButton = {
                 TextButton(
                     onClick = {
@@ -461,7 +538,7 @@ fun HomeScreen(
                         taskForMenu = null
                     }
                 ) {
-                    Text("确定删除", color = MaterialTheme.colorScheme.error)
+                    Text(stringResource(R.string.home_delete_task_confirm), color = MaterialTheme.colorScheme.error) // 确定删除
                 }
             },
             dismissButton = {
@@ -469,7 +546,7 @@ fun HomeScreen(
                     showDeleteConfirmDialog = false
                     taskForMenu = null
                 }) {
-                    Text("取消")
+                    Text(stringResource(R.string.common_cancel)) // 取消
                 }
             }
         )

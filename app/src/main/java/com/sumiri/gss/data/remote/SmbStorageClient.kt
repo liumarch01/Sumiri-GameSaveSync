@@ -19,7 +19,7 @@ import java.io.InputStream
 import java.io.OutputStream
 
 /**
- * Windows 共享文件夹 (SMB 2/3) 客户端（带 D$ 与 Administrator 自动兜底）
+ * Windows 共享文件夹 (SMB 2/3) 客户端（带 D$ 与 Administrator 自动兜底）（兜底删了~）
  */
 class SmbStorageClient(private val gson: Gson = Gson()) {
 
@@ -235,19 +235,19 @@ class SmbStorageClient(private val gson: Gson = Gson()) {
         val msg = e.message ?: ""
         val friendlyMsg = when {
             msg.contains("STATUS_BAD_NETWORK_NAME") || msg.contains("0xc00000cc") ->
-                "找不到指定的共享名。若您共享了整盘 (如 D 盘)，设置里的共享名请填 D$ 或 D（注意: 子文件夹请填在【映射/文件管理】的远端目录中）。"
+                "找不到指定的共享名。若您共享了整盘 (如 D 盘)，设置里的共享名请填 D$ 或 D"
 
             msg.contains("STATUS_LOGON_FAILURE") || msg.contains("0xc000006d") ->
-                "登录失败，请检查用户名或密码。如果电脑未设密码，请将密码框留空。"
+                "登录失败，请检查用户名或密码。如果电脑未设密码，请将密码框留空"
 
             msg.contains("STATUS_ACCOUNT_LOCKED_OUT") || msg.contains("0xc0000234") ->
-                "账号因频繁失败被 Windows 临时锁定保护，请稍等片刻或检查用户名。"
+                "账号因频繁失败被设备临时锁定保护，请稍后重试"
 
             msg.contains("STATUS_ACCESS_DENIED") || msg.contains("0xc0000022") ->
-                "访问被拒绝！请在 Windows 共享属性里确认是否开启了“读取/写入”权限。"
+                "访问被拒绝！请在设备的共享属性里确认是否开启了“读取/写入”权限。"
 
             msg.contains("ConnectException") || msg.contains("Timeout") || msg.contains("HostUnreachable") ->
-                "网络连接超时/失败，请检查手机与电脑是否在同一个网络，以及 IP 地址是否正确。"
+                "网络连接超时/失败，请检查手机与设备是否在同一个网络，以及 IP 地址是否正确。"
 
             else -> "SMB 连接异常: $msg"
         }
@@ -280,26 +280,23 @@ class SmbStorageClient(private val gson: Gson = Gson()) {
     }
 
     /**
-     * 执行 SMB 操作（包含 D$ 共享名与 Administrator 用户名自动兜底）
+     * 执行 SMB 操作（使用用户输入的真实共享名与用户名，为空时尝试 Guest/匿名认证）
      */
     private fun <T> executeOnShare(rawServer: RemoteServer, rawShareName: String, block: (DiskShare) -> T): T {
-        val effectiveShare = rawShareName.ifBlank { "D$" }
-        val effectiveServer = rawServer.copy(username = rawServer.username.ifBlank { "Administrator" })
-
         SMBClient().use { client ->
-            val connection = client.connect(effectiveServer.baseUrl)
-            val session = authenticateWithFallback(connection, effectiveServer)
-            (session.connectShare(effectiveShare) as DiskShare).use { share ->
+            val connection = client.connect(rawServer.baseUrl)
+            val session = authenticateWithFallback(connection, rawServer)
+            (session.connectShare(rawShareName) as DiskShare).use { share ->
                 return block(share)
             }
         }
     }
 
     private fun authenticateWithFallback(connection: Connection, server: RemoteServer): Session {
-        val username = server.username.trim().ifBlank { "Administrator" }
+        val username = server.username.trim()
         val password = server.password
 
-        if (username.equals("guest", ignoreCase = true)) {
+        if (username.isEmpty() || username.equals("guest", ignoreCase = true)) {
             return runCatching { connection.authenticate(AuthenticationContext.anonymous()) }
                 .getOrElse { connection.authenticate(AuthenticationContext.guest()) }
         }

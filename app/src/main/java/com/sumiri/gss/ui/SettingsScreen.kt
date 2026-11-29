@@ -1,21 +1,32 @@
 package com.sumiri.gss.ui
 
 import android.content.Intent
-import android.net.Uri
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.appcompat.app.AppCompatDelegate
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.core.net.toUri
+import androidx.core.os.LocaleListCompat
+import com.sumiri.gss.R
+import com.sumiri.gss.data.local.PreferencesManager
 import com.sumiri.gss.data.model.AppConfig
 import com.sumiri.gss.data.model.RemoteServer
 import com.sumiri.gss.data.remote.SmbStorageClient
@@ -28,209 +39,345 @@ import java.net.URL
 @Composable
 fun SettingsScreen(
     server: RemoteServer,
-    shareName: String,
     showHiddenFiles: Boolean,
     themeMode: String,
     onServerChanged: (RemoteServer, String) -> Unit,
     onShowHiddenFilesChanged: (Boolean) -> Unit,
     onThemeModeChanged: (String) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onLanguageChanged: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
     val scrollState = rememberScrollState()
 
-    var ipAddress by remember(server) { mutableStateOf(server.baseUrl) }
-    var shareInput by remember(shareName) { mutableStateOf(shareName) }
-    var username by remember(server) { mutableStateOf(server.username) }
-    var password by remember(server) { mutableStateOf(server.password) }
+    val prefsManager = remember { PreferencesManager(context) }
 
+    // 协议类型持久化 ("SMB", "WEBDAV")
+    var selectedProtocol by remember { mutableStateOf(prefsManager.getProtocol()) }
+    var showProtocolDialog by remember { mutableStateOf(false) }
+
+    // SMB 独立配置数据
+    val savedSmb = remember { prefsManager.loadSmbConfig() }
+    var smbIpInput by remember { mutableStateOf(savedSmb.ip) }
+    var smbShareInput by remember { mutableStateOf(savedSmb.shareName) }
+    var smbUsernameInput by remember { mutableStateOf(savedSmb.user) }
+    var smbPasswordInput by remember { mutableStateOf(savedSmb.pass) }
+
+    // WebDAV 独立配置数据
+    val savedWebdav = remember { prefsManager.loadWebdavConfig() }
+    var webdavUrlInput by remember { mutableStateOf(savedWebdav.url) }
+    var webdavUsernameInput by remember { mutableStateOf(savedWebdav.user) }
+    var webdavPasswordInput by remember { mutableStateOf(savedWebdav.pass) }
+
+    var testStatusText by remember { mutableStateOf<String?>(null) }
+    var isTestError by remember { mutableStateOf(false) } // 测试结果是否为失败（用于决定文字颜色）
     var isTesting by remember { mutableStateOf(false) }
-    var testResult by remember { mutableStateOf<String?>(null) }
+
     var showThemeDialog by remember { mutableStateOf(false) }
     var showLanguageDialog by remember { mutableStateOf(false) }
     var showAboutDialog by remember { mutableStateOf(false) }
 
-    var currentLanguage by remember { mutableStateOf("ZH") }
+    // 使用指南 WebView 弹窗状态
+    var showGuideWebView by remember { mutableStateOf(false) }
 
+    var currentLanguage by remember { mutableStateOf(prefsManager.getAppLanguage()) } // "ZH", "EN", "JA"
+
+    // 检查更新状态
     var isCheckingUpdate by remember { mutableStateOf(false) }
-    // 1. 这里修改类型为 UpdateStatus?
     var updateResultStatus by remember { mutableStateOf<UpdateStatus?>(null) }
 
     val smbClient = remember { SmbStorageClient() }
-    val listItemColors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.background)
+
+    // 在 Composable 作用域内提前解析字符串资源。
+    // 协程/挂起上下文不允许调用 stringResource（@Composable），
+    // 也不应在协程内读取 LocalContext 的资源值（会触发 lint），所以在组合阶段取好。
+    val msgTestingConnection = stringResource(R.string.settings_testing_connection)
+    val msgConnectionOk = stringResource(R.string.settings_connection_ok)
+    val msgConnectionFailedFmt = stringResource(R.string.settings_connection_failed)
+    val msgCheckConfig = stringResource(R.string.settings_connection_check_config)
+    val msgWebdavNotImplemented = stringResource(R.string.settings_webdav_not_implemented)
 
     Column(
         modifier = modifier
             .fillMaxSize()
-            .verticalScroll(scrollState),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+            .verticalScroll(scrollState)
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        Column(
+        // 顶部协议切换标题 (点击触发弹窗)
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+                .clickable { showProtocolDialog = true }
+                .padding(vertical = 4.dp)
         ) {
-            Text("远端存储配置 (SMB)", style = MaterialTheme.typography.titleLarge)
+            Text(
+                text = stringResource( // WebDAV(网盘) 配置 / SMB(局域网) 配置
+                    if (selectedProtocol == "WEBDAV") R.string.settings_protocol_webdav_title
+                    else R.string.settings_protocol_smb_title
+                ),
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.primary
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+                text = stringResource(R.string.settings_switch_protocol_hint), // (点击切换协议)
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.outline
+            )
+        }
 
+        if (selectedProtocol == "SMB") {
             OutlinedTextField(
-                value = ipAddress,
-                onValueChange = {
-                    ipAddress = it
-                    onServerChanged(server.copy(baseUrl = it), shareInput)
+                value = smbIpInput,
+                onValueChange = { newIp ->
+                    smbIpInput = newIp
+                    prefsManager.saveSmbConfig(newIp, smbShareInput, smbUsernameInput, smbPasswordInput)
+                    onServerChanged(server.copy(baseUrl = newIp.trim(), username = smbUsernameInput.trim(), password = smbPasswordInput), smbShareInput.trim())
                 },
-                label = { Text("远端存储的 IP 地址") },
-                placeholder = { Text("例如: 192.168.78.91") },
-                modifier = Modifier.fillMaxWidth(),
-                singleLine = true
+                label = { Text(stringResource(R.string.settings_smb_ip_label)) }, // 远端IP地址
+                placeholder = { Text(stringResource(R.string.settings_smb_ip_placeholder)) }, // 例如: 192.168.78.91
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
             )
 
             OutlinedTextField(
-                value = shareInput,
-                onValueChange = {
-                    shareInput = it
-                    onServerChanged(server, it)
+                value = smbShareInput,
+                onValueChange = { newShare ->
+                    smbShareInput = newShare
+                    prefsManager.saveSmbConfig(smbIpInput, newShare, smbUsernameInput, smbPasswordInput)
+                    onServerChanged(server.copy(baseUrl = smbIpInput.trim(), username = smbUsernameInput.trim(), password = smbPasswordInput), newShare.trim())
                 },
-                label = { Text("共享文件夹名称") },
-                placeholder = { Text("例如: D$(整个D盘) 或 GameSaves") },
-                modifier = Modifier.fillMaxWidth(),
-                singleLine = true
+                label = { Text(stringResource(R.string.settings_smb_share_label)) }, // 共享文件夹名称
+                placeholder = { Text(stringResource(R.string.settings_smb_share_placeholder)) }, // 例如: D$(整个D盘)或 GameSave
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
             )
 
             OutlinedTextField(
-                value = username,
-                onValueChange = {
-                    username = it
-                    onServerChanged(server.copy(username = it), shareInput)
+                value = smbUsernameInput,
+                onValueChange = { newUser ->
+                    smbUsernameInput = newUser
+                    prefsManager.saveSmbConfig(smbIpInput, smbShareInput, newUser, smbPasswordInput)
+                    onServerChanged(server.copy(baseUrl = smbIpInput.trim(), username = newUser.trim(), password = smbPasswordInput), smbShareInput.trim())
                 },
-                label = { Text("账号用户名") },
-                placeholder = { Text("例如: Administrator(默认值)") },
-                modifier = Modifier.fillMaxWidth(),
-                singleLine = true
+                label = { Text(stringResource(R.string.settings_smb_user_label)) }, // 用户名
+                placeholder = { Text(stringResource(R.string.settings_smb_user_placeholder)) }, // 例如: Administrator
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
             )
 
             OutlinedTextField(
-                value = password,
-                onValueChange = {
-                    password = it
-                    onServerChanged(server.copy(password = it), shareInput)
+                value = smbPasswordInput,
+                onValueChange = { newPass ->
+                    smbPasswordInput = newPass
+                    prefsManager.saveSmbConfig(smbIpInput, smbShareInput, smbUsernameInput, newPass)
+                    onServerChanged(server.copy(baseUrl = smbIpInput.trim(), username = smbUsernameInput.trim(), password = newPass), smbShareInput.trim())
                 },
-                label = { Text("账号密码 (无密码账户留空)") },
-                placeholder = { Text("默认无密码，无密码则留空") },
+                label = { Text(stringResource(R.string.settings_smb_pass_label)) }, // 账户密码
+                placeholder = { Text(stringResource(R.string.settings_smb_pass_placeholder)) }, // 无密码留空
                 visualTransformation = PasswordVisualTransformation(),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                modifier = Modifier.fillMaxWidth(),
-                singleLine = true
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+        } else {
+            // WebDAV 独立表单 (即时自动保存)
+            OutlinedTextField(
+                value = webdavUrlInput,
+                onValueChange = { newUrl ->
+                    webdavUrlInput = newUrl
+                    prefsManager.saveWebdavConfig(newUrl, webdavUsernameInput, webdavPasswordInput)
+                },
+                label = { Text(stringResource(R.string.settings_webdav_url_label)) }, // WebDAV 服务器 URL
+                placeholder = { Text(stringResource(R.string.settings_webdav_url_placeholder)) }, // 例如: https://dav.jianguoyun.com/dav/
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
             )
 
-            Button(
-                onClick = {
-                    coroutineScope.launch {
-                        isTesting = true
-                        val effectiveShare = shareInput.ifBlank { "D$" }
-                        val effectiveUsername = username.ifBlank { "Administrator" }
-                        testResult = "正在连接到 $ipAddress/$effectiveShare ..."
-                        val newServer = server.copy(
-                            baseUrl = ipAddress,
-                            username = effectiveUsername,
-                            password = password
-                        )
-                        val res = smbClient.testConnection(newServer, effectiveShare)
-                        if (res.getOrDefault(false)) {
-                            testResult = "连接成功！网络及共享访问正常"
-                        } else {
-                            testResult = res.exceptionOrNull()?.message ?: "连接失败"
-                        }
-                        isTesting = false
-                    }
+            OutlinedTextField(
+                value = webdavUsernameInput,
+                onValueChange = { newUser ->
+                    webdavUsernameInput = newUser
+                    prefsManager.saveWebdavConfig(webdavUrlInput, newUser, webdavPasswordInput)
                 },
-                enabled = !isTesting && ipAddress.isNotBlank(),
+                label = { Text(stringResource(R.string.settings_webdav_user_label)) }, // WebDAV 账号
+                placeholder = { Text(stringResource(R.string.settings_webdav_user_placeholder)) }, // 例如: user@example.com
+                singleLine = true,
                 modifier = Modifier.fillMaxWidth()
-            ) {
-                Text("测试 SMB 服务器连接")
-            }
+            )
 
-            testResult?.let {
-                Surface(
-                    color = MaterialTheme.colorScheme.surfaceVariant,
-                    shape = MaterialTheme.shapes.small,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        text = it,
-                        modifier = Modifier.padding(12.dp),
-                        style = MaterialTheme.typography.bodyMedium
-                    )
+            OutlinedTextField(
+                value = webdavPasswordInput,
+                onValueChange = { newPass ->
+                    webdavPasswordInput = newPass
+                    prefsManager.saveWebdavConfig(webdavUrlInput, webdavUsernameInput, newPass)
+                },
+                label = { Text(stringResource(R.string.settings_webdav_pass_label)) }, // WebDAV 密码/应用独立密码
+                visualTransformation = PasswordVisualTransformation(),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+
+        OutlinedButton(
+            onClick = {
+                coroutineScope.launch {
+                    isTesting = true
+                    testStatusText = msgTestingConnection // 正在测试连接...
+                    if (selectedProtocol == "SMB") {
+                        val testServer = server.copy(
+                            baseUrl = smbIpInput.trim(),
+                            username = smbUsernameInput.trim(),
+                            password = smbPasswordInput
+                        )
+                        val res = smbClient.testConnection(testServer, smbShareInput.trim())
+                        if (res.isSuccess && res.getOrDefault(false)) {
+                            testStatusText = msgConnectionOk // 连接成功！SMB 存储服务响应正常。
+                            isTestError = false
+                        } else {
+                            val reason = res.exceptionOrNull()?.message ?: msgCheckConfig // 请检查服务器配置
+                            testStatusText = msgConnectionFailedFmt.format(reason) // 连接失败: %1$s
+                            isTestError = true
+                        }
+                    } else {
+                        testStatusText = msgWebdavNotImplemented // WebDAV 暂未实装网络传输框架
+                        isTestError = false
+                    }
+                    isTesting = false
                 }
-            }
+            },
+            enabled = !isTesting,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text( // 测试中... / 测试连接
+                stringResource(if (isTesting) R.string.settings_testing else R.string.settings_test_connection)
+            )
+        }
+
+        testStatusText?.let { text ->
+            Text(
+                text = text,
+                style = MaterialTheme.typography.bodySmall,
+                // 不再依赖文案内容判断颜色，改用状态变量
+                color = if (isTestError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
+            )
         }
 
         HorizontalDivider()
 
-        Column(modifier = Modifier.fillMaxWidth()) {
-            Text(
-                text = "应用设置",
-                style = MaterialTheme.typography.titleLarge,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
-            )
+        Text(stringResource(R.string.settings_general), style = MaterialTheme.typography.titleMedium) // 常规设置
 
-            ListItem(
-                headlineContent = { Text("在文件管理中显示隐藏文件夹") },
-                supportingContent = { Text("包含以点 (.) 开头的配置文件与系统回收站文件") },
-                trailingContent = {
-                    Switch(
-                        checked = showHiddenFiles,
-                        onCheckedChange = { onShowHiddenFilesChanged(it) }
-                    )
-                },
-                colors = listItemColors
-            )
+        ListItem(
+            headlineContent = { Text(stringResource(R.string.settings_show_hidden_title)) }, // 显示隐藏文件
+            supportingContent = { Text(stringResource(R.string.settings_show_hidden_desc)) }, // 在文件管理器中显示系统隐藏文件
+            trailingContent = {
+                Switch(
+                    checked = showHiddenFiles,
+                    onCheckedChange = onShowHiddenFilesChanged
+                )
+            },
+            colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.background)
+        )
 
-            ListItem(
-                headlineContent = { Text("颜色模式") },
-                supportingContent = {
-                    Text(
-                        when (themeMode) {
-                            "LIGHT" -> "浅色模式"
-                            "DARK" -> "深色模式"
-                            else -> "跟随系统"
-                        }
-                    )
-                },
-                colors = listItemColors,
-                modifier = Modifier.clickable { showThemeDialog = true }
-            )
+        ListItem(
+            headlineContent = { Text(stringResource(R.string.settings_theme_title)) }, // 主题外观
+            supportingContent = {
+                Text(
+                    when (themeMode) {
+                        "LIGHT" -> stringResource(R.string.settings_theme_light) // 浅色模式
+                        "DARK" -> stringResource(R.string.settings_theme_dark) // 深色模式
+                        else -> stringResource(R.string.settings_theme_system) // 跟随系统
+                    }
+                )
+            },
+            modifier = Modifier
+                .clickable { showThemeDialog = true }
+                .fillMaxWidth(),
+            colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.background)
+        )
 
-            ListItem(
-                headlineContent = { Text("软件语言") },
-                supportingContent = {
-                    Text(
-                        when (currentLanguage) {
-                            "EN" -> "English (没做)"
-                            "JA" -> "日本語 (没做)"
-                            else -> "简体中文 (默认)"
-                        }
-                    )
-                },
-                colors = listItemColors,
-                modifier = Modifier.clickable { showLanguageDialog = true }
-            )
+        ListItem(
+            headlineContent = { Text(stringResource(R.string.settings_language_title)) }, // 系统语言
+            supportingContent = {
+                Text(
+                    when (currentLanguage) {
+                        "EN" -> stringResource(R.string.lang_english)
+                        "JA" -> stringResource(R.string.lang_japanese)
+                        else -> stringResource(R.string.lang_chinese)
+                    }
+                )
+            },
+            modifier = Modifier
+                .clickable { showLanguageDialog = true }
+                .fillMaxWidth(),
+            colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.background)
+        )
 
-            ListItem(
-                headlineContent = { Text("关于 GameSaveSync (GameSS)") },
-                supportingContent = { Text("版本 ${AppConfig.APP_VERSION}") },
-                colors = listItemColors,
-                modifier = Modifier.clickable { showAboutDialog = true }
-            )
-        }
+        ListItem(
+            headlineContent = { Text(stringResource(R.string.settings_about_title)) }, // 关于 GameSaveSync
+            supportingContent = { Text(stringResource(R.string.settings_about_version, AppConfig.APP_VERSION)) }, // 版本 %1$s
+            modifier = Modifier
+                .clickable { showAboutDialog = true }
+                .fillMaxWidth(),
+            colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.background)
+        )
     }
 
-    // 颜色模式选择弹窗
+    // 存储协议选择弹窗
+    if (showProtocolDialog) {
+        AlertDialog(
+            onDismissRequest = { showProtocolDialog = false },
+            title = { Text(stringResource(R.string.settings_protocol_dialog_title)) }, // 选择存储协议
+            text = {
+                Column {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                selectedProtocol = "SMB"
+                                prefsManager.saveProtocol("SMB")
+                                showProtocolDialog = false
+                            }
+                            .padding(vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        RadioButton(selected = selectedProtocol == "SMB", onClick = null)
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Text(stringResource(R.string.settings_protocol_smb)) // SMB (局域网)
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                selectedProtocol = "WEBDAV"
+                                prefsManager.saveProtocol("WEBDAV")
+                                showProtocolDialog = false
+                            }
+                            .padding(vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        RadioButton(selected = selectedProtocol == "WEBDAV", onClick = null)
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Text(stringResource(R.string.settings_protocol_webdav)) // WebDAV (网盘)
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showProtocolDialog = false }) {
+                    Text(stringResource(R.string.common_cancel)) // 取消
+                }
+            }
+        )
+    }
+
+    // 主题切换弹窗
     if (showThemeDialog) {
         AlertDialog(
             onDismissRequest = { showThemeDialog = false },
-            title = { Text("选择颜色模式") },
+            title = { Text(stringResource(R.string.settings_theme_dialog_title)) }, // 选择主题外观
             text = {
                 Column {
                     Row(
@@ -244,7 +391,7 @@ fun SettingsScreen(
                     ) {
                         RadioButton(selected = themeMode == "SYSTEM", onClick = null)
                         Spacer(modifier = Modifier.width(12.dp))
-                        Text("跟随系统")
+                        Text(stringResource(R.string.settings_theme_system)) // 跟随系统
                     }
                     Row(
                         modifier = Modifier
@@ -257,7 +404,7 @@ fun SettingsScreen(
                     ) {
                         RadioButton(selected = themeMode == "LIGHT", onClick = null)
                         Spacer(modifier = Modifier.width(12.dp))
-                        Text("浅色模式")
+                        Text(stringResource(R.string.settings_theme_light)) // 浅色模式
                     }
                     Row(
                         modifier = Modifier
@@ -270,13 +417,13 @@ fun SettingsScreen(
                     ) {
                         RadioButton(selected = themeMode == "DARK", onClick = null)
                         Spacer(modifier = Modifier.width(12.dp))
-                        Text("深色模式")
+                        Text(stringResource(R.string.settings_theme_dark)) // 深色模式
                     }
                 }
             },
             confirmButton = {
                 TextButton(onClick = { showThemeDialog = false }) {
-                    Text("取消")
+                    Text(stringResource(R.string.common_cancel)) // 取消
                 }
             }
         )
@@ -286,7 +433,7 @@ fun SettingsScreen(
     if (showLanguageDialog) {
         AlertDialog(
             onDismissRequest = { showLanguageDialog = false },
-            title = { Text("选择软件界面语言") },
+            title = { Text(stringResource(R.string.settings_language_dialog_title)) }, // 选择系统语言
             text = {
                 Column {
                     Row(
@@ -294,51 +441,63 @@ fun SettingsScreen(
                             .fillMaxWidth()
                             .clickable {
                                 currentLanguage = "ZH"
+                                prefsManager.setAppLanguage("ZH")
+                                onLanguageChanged("ZH")
+                                updateAppLanguage("ZH")
                                 showLanguageDialog = false
                             }
-                            .padding(vertical = 12.dp)
+                            .padding(vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
                         RadioButton(selected = currentLanguage == "ZH", onClick = null)
                         Spacer(modifier = Modifier.width(12.dp))
-                        Text("简体中文 (默认)")
+                        Text(stringResource(R.string.lang_chinese))
                     }
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clickable {
                                 currentLanguage = "EN"
+                                prefsManager.setAppLanguage("EN")
+                                onLanguageChanged("EN")
+                                updateAppLanguage("EN")
                                 showLanguageDialog = false
                             }
-                            .padding(vertical = 12.dp)
+                            .padding(vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
                         RadioButton(selected = currentLanguage == "EN", onClick = null)
                         Spacer(modifier = Modifier.width(12.dp))
-                        Text("English（没做）")
+                        Text(stringResource(R.string.lang_english))
                     }
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clickable {
                                 currentLanguage = "JA"
+                                prefsManager.setAppLanguage("JA")
+                                onLanguageChanged("JA")
+                                updateAppLanguage("JA")
                                 showLanguageDialog = false
                             }
-                            .padding(vertical = 12.dp)
+                            .padding(vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
                         RadioButton(selected = currentLanguage == "JA", onClick = null)
                         Spacer(modifier = Modifier.width(12.dp))
-                        Text("日本語（没做）")
+                        Text(stringResource(R.string.lang_japanese))
                     }
                 }
             },
             confirmButton = {
                 TextButton(onClick = { showLanguageDialog = false }) {
-                    Text("取消")
+                    Text(stringResource(R.string.common_cancel)) // 取消
                 }
             }
         )
     }
 
-    // 关于详情弹窗 (GitHub / 检查更新 / 更多信息)
+    // 关于详情弹窗 (GitHub / 检查更新 / 使用指南)
     if (showAboutDialog) {
         Dialog(onDismissRequest = { showAboutDialog = false }) {
             Card(
@@ -352,17 +511,21 @@ fun SettingsScreen(
                     modifier = Modifier.padding(24.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Text("关于 GameSaveSync", style = MaterialTheme.typography.headlineSmall)
-                    Text("版本号: ${AppConfig.APP_VERSION}")
+                    Text(stringResource(R.string.settings_about_title), style = MaterialTheme.typography.headlineSmall) // 关于 GameSaveSync
+                    Text(stringResource(R.string.settings_about_version_label, AppConfig.APP_VERSION)) // 版本号: %1$s
 
-                    // 2. 根据不同的 UpdateStatus 展示不同的提示框
+                    // 检查更新状态显示
                     if (isCheckingUpdate) {
                         Surface(
                             color = MaterialTheme.colorScheme.surfaceVariant,
                             shape = MaterialTheme.shapes.small,
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text("正在查询 GitHub Releases...", modifier = Modifier.padding(8.dp), style = MaterialTheme.typography.bodyMedium)
+                            Text(
+                                text = stringResource(R.string.settings_checking_update), // 正在查询 GitHub Releases...
+                                modifier = Modifier.padding(8.dp),
+                                style = MaterialTheme.typography.bodyMedium
+                            )
                         }
                     } else {
                         updateResultStatus?.let { status ->
@@ -373,14 +536,13 @@ fun SettingsScreen(
                             ) {
                                 when (status) {
                                     is UpdateStatus.NewVersion -> {
-                                        // 发现新版本：设置蓝色文字 + 点击跳转 URL 浏览器
                                         Text(
                                             text = status.message,
                                             color = MaterialTheme.colorScheme.primary,
                                             style = MaterialTheme.typography.bodyMedium,
                                             modifier = Modifier
                                                 .clickable {
-                                                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(status.url))
+                                                    val intent = Intent(Intent.ACTION_VIEW, status.url.toUri())
                                                     context.startActivity(intent)
                                                 }
                                                 .padding(8.dp)
@@ -411,25 +573,24 @@ fun SettingsScreen(
                         onClick = {
                             coroutineScope.launch {
                                 isCheckingUpdate = true
-                                updateResultStatus = checkGithubRelease()
+                                updateResultStatus = checkGithubRelease(context)
                                 isCheckingUpdate = false
                             }
                         },
                         enabled = !isCheckingUpdate,
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text("检查更新")
+                        Text(stringResource(R.string.settings_check_update)) // 检查更新
                     }
 
-                    // 大按钮：更多信息
+                    // 大按钮：使用指南（应用内 WebView）
                     OutlinedButton(
                         onClick = {
-                            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(AppConfig.MORE_INFO_URL))
-                            context.startActivity(intent)
+                            showGuideWebView = true
                         },
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text("使用指南（别点...）")
+                        Text(stringResource(R.string.settings_guide)) // 使用指南
                     }
 
                     // 底部超链接样式：GitHub 仓库
@@ -439,12 +600,12 @@ fun SettingsScreen(
                     ) {
                         TextButton(
                             onClick = {
-                                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(AppConfig.GITHUB_REPO_URL))
+                                val intent = Intent(Intent.ACTION_VIEW, AppConfig.GITHUB_REPO_URL.toUri())
                                 context.startActivity(intent)
                             }
                         ) {
                             Text(
-                                text = "GitHub：GameSaveSync",
+                                text = stringResource(R.string.settings_github_link), // GitHub：GameSaveSync
                                 color = MaterialTheme.colorScheme.primary,
                                 style = MaterialTheme.typography.bodyMedium
                             )
@@ -454,6 +615,73 @@ fun SettingsScreen(
             }
         }
     }
+
+    // 方案 A：使用指南全屏 WebView 界面
+    if (showGuideWebView) {
+        GuideWebViewScreen(
+            onDismiss = { showGuideWebView = false }
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun GuideWebViewScreen(
+    onDismiss: () -> Unit
+) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            modifier = Modifier.fillMaxSize(),
+            color = MaterialTheme.colorScheme.background
+        ) {
+            Scaffold(
+                topBar = {
+                    TopAppBar(
+                        title = { Text(stringResource(R.string.settings_guide_title)) }, // 使用指南
+                        navigationIcon = {
+                            IconButton(onClick = onDismiss) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                    contentDescription = stringResource(R.string.settings_guide_back) // 返回关于页面
+                                )
+                            }
+                        }
+                    )
+                }
+            ) { innerPadding ->
+                AndroidView(
+                    factory = { context ->
+                        WebView(context).apply {
+                            // 使用指南只放文本/图片/超链接/视频，不需要 JavaScript，
+                            // 关闭 JS 可消除 XSS 风险（lint: setJavaScriptEnabled）
+                            settings.javaScriptEnabled = false
+                            settings.domStorageEnabled = false
+                            settings.allowFileAccess = true
+                            settings.defaultTextEncodingName = "UTF-8"
+                            webViewClient = WebViewClient()
+                            loadUrl(AppConfig.LOCAL_GUIDE_URL)
+                        }
+                    },
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(innerPadding)
+                )
+            }
+        }
+    }
+}
+
+private fun updateAppLanguage(langCode: String) {
+    val localeList = when (langCode) {
+        "EN" -> LocaleListCompat.forLanguageTags("en")
+        "JA" -> LocaleListCompat.forLanguageTags("ja")
+        "ZH" -> LocaleListCompat.forLanguageTags("zh-CN")
+        else -> LocaleListCompat.getEmptyLocaleList()
+    }
+    AppCompatDelegate.setApplicationLocales(localeList)
 }
 
 // 结果密封类
@@ -463,7 +691,11 @@ sealed class UpdateStatus {
     data class Error(val message: String) : UpdateStatus()
 }
 
-private suspend fun checkGithubRelease(): UpdateStatus = withContext(Dispatchers.IO) {
+/**
+ * 检查 GitHub Releases。非 Composable 函数，无法使用 stringResource，因此传入 Context 取字符串资源。
+ */
+private suspend fun checkGithubRelease(context: android.content.Context): UpdateStatus = withContext(Dispatchers.IO) {
+    val res = context.resources
     try {
         val url = URL(AppConfig.GITHUB_RELEASES_API)
         val conn = url.openConnection() as HttpURLConnection
@@ -476,18 +708,22 @@ private suspend fun checkGithubRelease(): UpdateStatus = withContext(Dispatchers
             val response = conn.inputStream.bufferedReader().use { it.readText() }
             val tagName = response.substringAfter("\"tag_name\":\"").substringBefore("\"")
 
-            // Releases 页面跳转链接
             val releaseWebUrl = "https://github.com/liumarch01/Sumiri-GameSaveSync/releases/tag/$tagName"
 
             if (tagName.isNotBlank() && tagName != "v${AppConfig.APP_VERSION}" && tagName != AppConfig.APP_VERSION) {
-                UpdateStatus.NewVersion("发现新版本: $tagName！点击前往 GitHub 下载", releaseWebUrl)
+                // 发现新版本: %1$s！点击此处下载。
+                UpdateStatus.NewVersion(res.getString(R.string.update_new_version, tagName), releaseWebUrl)
             } else {
-                UpdateStatus.UpToDate("当前已是最新版本 (${AppConfig.APP_VERSION})")
+                // 当前已是最新版本 (%1$s)
+                UpdateStatus.UpToDate(res.getString(R.string.update_up_to_date, AppConfig.APP_VERSION))
             }
         } else {
-            UpdateStatus.Error("获取更新失败 (HTTP ${conn.responseCode})")
+            // 获取更新失败 (HTTP %1$d)
+            UpdateStatus.Error(res.getString(R.string.update_failed_http, conn.responseCode))
         }
     } catch (e: Exception) {
-        UpdateStatus.Error("检查更新失败: ${e.message ?: "网络异常"}")
+        // 检查更新失败: %1$s
+        val reason = e.message ?: res.getString(R.string.update_failed_network) // 网络异常
+        UpdateStatus.Error(res.getString(R.string.update_failed, reason))
     }
 }

@@ -213,12 +213,12 @@ class SyncController(
         // 7. 更新本地 Base 快照
         val finalLocalManifest = LocalFileEngine.generateManifest(task.id, localDir)
         saveBaseManifest(context, task.id, finalLocalManifest)
-        emit(SyncProgress(statusText = "同步成功！共处理 $total 项变更。", isCompleted = true))
+        emit(SyncProgress(statusText = "同步成功！共处理 $total 项变更喵~", isCompleted = true))
     }.flowOn(Dispatchers.IO)
 
     // ==================== Base 快照管理 ====================
 
-    private fun loadBaseManifest(context: Context, taskId: String): Manifest? {
+    fun loadBaseManifest(context: Context, taskId: String): Manifest? {
         val baseFile = File(context.filesDir, "manifest_base_$taskId.json")
         if (!baseFile.exists()) return null
         return runCatching {

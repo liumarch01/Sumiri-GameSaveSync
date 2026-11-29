@@ -2,18 +2,24 @@ package com.sumiri.gss
 
 import android.os.Build
 import android.os.Bundle
-import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.Modifier
+import androidx.core.os.LocaleListCompat
 import androidx.core.view.WindowCompat
 import com.sumiri.gss.data.local.PreferencesManager
 import com.sumiri.gss.ui.MainScreen
 
-class MainActivity : ComponentActivity() {
+/**
+ * 必须继承 AppCompatActivity：
+ * AppCompatDelegate.setApplicationLocales(...) 只会接管 AppCompat 体系内的 Activity 并触发重建，
+ * 纯 ComponentActivity 不会响应语言切换（会导致 values-en / values-ja 永不生效）。
+ */
+class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -25,6 +31,7 @@ class MainActivity : ComponentActivity() {
 
         val prefsManager = PreferencesManager(this)
         applyThemeMode(prefsManager.getThemeMode())
+        applyAppLanguage(prefsManager.getAppLanguage())
 
         enableEdgeToEdge()
         setContent {
@@ -60,5 +67,15 @@ class MainActivity : ComponentActivity() {
             else -> AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM
         }
         AppCompatDelegate.setDefaultNightMode(nightMode)
+    }
+
+    private fun applyAppLanguage(langCode: String) {
+        val localeList = when (langCode) {
+            "EN" -> LocaleListCompat.forLanguageTags("en")
+            "JA" -> LocaleListCompat.forLanguageTags("ja")
+            "ZH" -> LocaleListCompat.forLanguageTags("zh-CN")
+            else -> LocaleListCompat.getEmptyLocaleList()
+        }
+        AppCompatDelegate.setApplicationLocales(localeList)
     }
 }
