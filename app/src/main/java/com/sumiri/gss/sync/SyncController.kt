@@ -3,6 +3,7 @@ package com.sumiri.gss.sync
 import android.content.Context
 import com.google.gson.Gson
 import com.sumiri.gss.data.local.LocalFileEngine
+import com.sumiri.gss.data.model.FileEntry
 import com.sumiri.gss.data.model.Manifest
 import com.sumiri.gss.data.model.RemoteServer
 import com.sumiri.gss.data.model.SyncTask
@@ -22,7 +23,60 @@ data class SyncProgress(
     val totalCount: Int = 0,
     val statusText: String = "",
     val isCompleted: Boolean = false,
-    val error: String? = null
+    val error: String? = null,
+    /** 需要用户决策的冲突列表；非空时本次操作已被中止 */
+    val conflicts: List<FileConflict> = emptyList(),
+    /** 需要用户选择基准方向（base 丢失且两边都有文件） */
+    val needsBaseRebuildChoice: Boolean = false,
+    /** 远端被整体清空（无 manifest 且无文件），需要用户确认 */
+    val remoteWipedOut: Boolean = false,
+    /** 本地有未推送的变动，但用户点了同步 */
+    val localHasUnpushedChanges: Boolean = false,
+    /** 远端已删除文件但本地仍存在，用户点了推送（应改为点同步） */
+    val remoteHasDeletedFiles: Boolean = false,
+    /** 远端已删除、本地仍存在的具体文件列表（用于弹窗展示与后续处理） */
+    val remoteDeletedFiles: List<FileEntry> = emptyList(),
+    /** 远端删除是由另一台设备正常推送的，只需提示用户点【同步】 */
+    val remoteDeletedNormally: Boolean = false,
+    /** 远端存在来源未知的文件（manifest 中无记录），需要用户选择同步或删除 */
+    val remoteAddedOutside: List<FileEntry> = emptyList()
+)
+
+/** 「来源未知的远端文件」的处理方式 */
+enum class RemoteAddedAction {
+    /** 同步到本地：视为合法存档，下载到本地 */
+    SYNC,
+
+    /** 删除远端文件：视为多余/垃圾文件，从远端删除 */
+    DELETE_REMOTE
+}
+
+/**
+ * 远端真实状态构建结果
+ */
+data class RemoteManifestState(    /** 由远端真实文件推导出的清单（只包含远端实际存在的文件） */
+    val manifest: Manifest,
+    /** 远端是否存在 manifest.json（用于判断是否需要重建） */
+    val hasStoredManifest: Boolean,
+    /** 远端实际扫描到的文件数 */
+    val realFileCount: Int,
+    /** 读取 MD5 失败、已被排除的文件相对路径 */
+    val md5FailedFiles: List<String> = emptyList(),
+    /**
+     * 远端 manifest.json 中记录过、但远端磁盘上已不存在的文件路径。
+     *
+     * 这个列表非空，说明删除操作绕过了本 App（例如直接在电脑上删了文件），
+     * 属于「外部删除」；若远端 manifest 已被正常重写（例如另一台设备推送了删除），
+     * 则该文件不会出现在这里。
+     */
+    val remotelyDeletedOutsideApp: List<String> = emptyList(),
+    /**
+     * 远端磁盘上存在、但远端 manifest.json 里没有记录的文件路径。
+     *
+     * 说明这些文件是绕过本 App 添加的（例如直接在电脑上拷进去的），
+     * 来源不受本 App 控制，同步/推送前应当让用户知情。
+     */
+    val remotelyAddedOutsideApp: List<String> = emptyList()
 )
 
 /**
@@ -51,16 +105,116 @@ class SyncController(
         // 2. 生成本地 Manifest
         val localManifest = LocalFileEngine.generateManifest(task.id, localDir)
 
-        emit(SyncProgress(statusText = "正在读取远端清单喵..."))
-        // 3. 获取远端 Manifest
-        val remoteManifest = smbClient.readManifest(server, shareName, task.remotePath).getOrNull()
+        emit(SyncProgress(statusText = "正在扫描远端真实文件..."))
+        // 3. 构建远端真实 Manifest（递归扫描 + manifest.json 的 MD5 缓存合并）
+        val remoteState = buildRemoteManifest(
+            server = server,
+            shareName = shareName,
+            remoteTaskFolder = task.remotePath,
+            taskId = task.id,
+            onProgress = { msg -> emit(SyncProgress(statusText = msg)) }
+        )
+        val remoteManifest = remoteState.manifest
 
         // 4. 3-Way 增量 Diff 比对
-        val diff3Way = DiffEngine.compare3Way(baseManifest, localManifest, remoteManifest)
+        val diff3Way = DiffEngine.compare3Way(
+            baseManifest,
+            localManifest,
+            remoteManifest,
+            remotelyDeletedOutsideApp = remoteState.remotelyDeletedOutsideApp.toSet(),
+            remoteManifestMissing = !remoteState.hasStoredManifest,
+            remotelyAddedOutsideApp = remoteState.remotelyAddedOutsideApp.toSet()
+        )
+
+        // 4.1 base 丢失或远端被清空 → 需要用户确认，不自动执行
+        if (diff3Way.needsBaseRebuildChoice) {
+            emit(
+                SyncProgress(
+                    statusText = if (diff3Way.remoteWipedOut) {
+                        "远端目录已被清空（没有任何文件与清单），请确认是否以本地为准重新上传"
+                    } else {
+                        "首次同步或基准已丢失：本地与远端都有存档，请选择以哪边为准"
+                    },
+                    needsBaseRebuildChoice = true,
+                    remoteWipedOut = diff3Way.remoteWipedOut
+                )
+            )
+            return@flow
+        }
+
+        // 4.2 存在冲突 → 中止推送，交由 UI 询问用户
+        if (diff3Way.conflicts.isNotEmpty()) {
+            emit(
+                SyncProgress(
+                    statusText = "检测到 ${diff3Way.conflicts.size} 个冲突文件，需要您决定保留哪一边",
+                    conflicts = diff3Way.conflicts
+                )
+            )
+            return@flow
+        }
+
+        // 4.3 远端已删除、本地仍在（且本地未改动）
+        //
+        // 分两种来源，处理方式不同：
+        //   a) 外部删除（远端 manifest 还记着、磁盘上没了，如在电脑上误删）
+        //      → 不能让用户被动丢失数据，必须弹窗让用户选择方向。
+        //   b) 正规删除（另一台设备正常推送的删除，远端 manifest 已不含它）
+        //      → 属于正常同步结果，提示用户点【同步】即可，不必弹窗。
+        if (diff3Way.remoteDeletedButLocalExists.isNotEmpty()) {
+            emit(
+                SyncProgress(
+                    statusText = "远端有 ${diff3Way.remoteDeletedButLocalExists.size} 个文件不存在，请选择如何处理",
+                    remoteHasDeletedFiles = true,
+                    remoteDeletedFiles = diff3Way.remoteDeletedButLocalExists
+                )
+            )
+            return@flow
+        }
+        if (diff3Way.remoteDeletedNormally.isNotEmpty()) {
+            emit(
+                SyncProgress(
+                    statusText = "远端已删除 ${diff3Way.remoteDeletedNormally.size} 个文件，请点【同步】以同步删除到本地",
+                    remoteDeletedNormally = true
+                )
+            )
+            return@flow
+        }
+
+        // 4.4 远端存在「来源未知」的文件（远端磁盘上有、但 manifest 里没有记录）
+        //
+        // 这些文件不是通过本 App 添加的（比如直接在电脑上拷进去的），
+        // 不能默认信任也不能默认丢弃，交给 UI 让用户选择：同步下载 / 删除远端。
+        if (diff3Way.remoteAddedOutsideApp.isNotEmpty()) {
+            emit(
+                SyncProgress(
+                    statusText = "远端有 ${diff3Way.remoteAddedOutsideApp.size} 个来源未知的文件，请选择如何处理",
+                    remoteAddedOutside = diff3Way.remoteAddedOutsideApp
+                )
+            )
+            return@flow
+        }
+
         val filesToUpload = diff3Way.pushUpload
         val filesToDeleteRemote = diff3Way.pushDeleteRemote
 
         if (filesToUpload.isEmpty() && filesToDeleteRemote.isEmpty()) {
+            // 本地与远端内容完全一致。
+            //
+            // 若是远端 manifest.json 丢失导致的重建（MD5 校验后确认内容相同），
+            // 这里直接把清单补回去，无需弹窗——内容一致说明没有任何冲突风险。
+            if (!remoteState.hasStoredManifest) {
+                emit(SyncProgress(statusText = "远端清单缺失，正在根据实际文件重建清单..."))
+                // remoteManifest 本身就是由远端真实扫描得到的，其 lastModified 已是远端时间，
+                // 直接写回即可，避免用本地时间写清单导致下次无法复用 MD5。
+                val writeResult = smbClient.writeManifest(server, shareName, task.remotePath, remoteManifest)
+                saveBaseManifest(context, task.id, localManifest)
+                if (writeResult.isSuccess) {
+                    emit(SyncProgress(statusText = "内容一致，已自动重建远端清单", isCompleted = true))
+                } else {
+                    emit(SyncProgress(error = "重建远端清单失败: ${writeResult.exceptionOrNull()?.message}"))
+                }
+                return@flow
+            }
             // 同步 Base
             saveBaseManifest(context, task.id, localManifest)
             emit(SyncProgress(statusText = "本地与远端存档一致，无需推送！", isCompleted = true))
@@ -81,7 +235,7 @@ class SyncController(
                     statusText = "正在远端删除旧文件 ($currentCount/$total): ${fileEntry.relativePath}"
                 )
             )
-            val remotePath = "${task.remotePath}/${fileEntry.relativePath}"
+            val remotePath = joinRemotePath(task.remotePath, fileEntry.relativePath)
             smbClient.deleteItem(server, shareName, remotePath, isDirectory = false)
         }
 
@@ -98,7 +252,7 @@ class SyncController(
             )
 
             val localFile = File(localDir, fileEntry.relativePath)
-            val remotePath = "${task.remotePath}/${fileEntry.relativePath}"
+            val remotePath = joinRemotePath(task.remotePath, fileEntry.relativePath)
 
             localFile.inputStream().use { input ->
                 val uploadResult = smbClient.uploadFile(server, shareName, remotePath, input)
@@ -110,10 +264,31 @@ class SyncController(
             }
         }
 
-        // 7. 重新生成并更新 Base & 远端 Manifest
+        // 7. 更新远端清单与本地 base 快照
+        //
+        // 这里只做「轻量扫描」：仅获取每个远端文件的真实时间戳，不下载文件内容。
+        // 原因是刚推送完的本地文件内容就是我们刚上传的内容，MD5 一定是正确的，
+        // 只需要把清单里的 lastModified 换成远端真实时间戳，
+        // 这样下次扫描时「大小 + 时间戳」都匹配，才能复用 MD5、不必重新下载。
         emit(SyncProgress(statusText = "正在更新远端与本地快照 (manifest.json)..."))
         val updatedLocalManifest = LocalFileEngine.generateManifest(task.id, localDir)
-        val writeResult = smbClient.writeManifest(server, shareName, task.remotePath, updatedLocalManifest)
+
+        val remoteTimeMap = try {
+            smbClient.scanRemoteTree(server, shareName, task.remotePath)
+                .getOrNull()
+                ?.mapValues { it.value.lastModified }
+                ?: emptyMap()
+        } catch (_: Exception) {
+            emptyMap()
+        }
+
+        val manifestForRemote = updatedLocalManifest.copy(
+            files = updatedLocalManifest.files.map { entry ->
+                remoteTimeMap[entry.relativePath]?.let { entry.copy(lastModified = it) } ?: entry
+            }
+        )
+
+        val writeResult = smbClient.writeManifest(server, shareName, task.remotePath, manifestForRemote)
 
         if (writeResult.isSuccess) {
             saveBaseManifest(context, task.id, updatedLocalManifest)
@@ -133,18 +308,26 @@ class SyncController(
         shareName: String,
         localDir: File
     ): Flow<SyncProgress> = flow {
-        emit(SyncProgress(statusText = "正在读取远端清单..."))
+        emit(SyncProgress(statusText = "正在扫描远端真实文件..."))
 
-        // 1. 获取远端 Manifest
-        val remoteManifest = smbClient.readManifest(server, shareName, task.remotePath).getOrElse { err ->
-            emit(SyncProgress(error = "无法读取远端清单: ${err.message}"))
+        // 1. 构建远端真实 Manifest（递归扫描 + manifest.json 的 MD5 缓存合并）
+        val remoteState = try {
+            buildRemoteManifest(
+                server = server,
+                shareName = shareName,
+                remoteTaskFolder = task.remotePath,
+                taskId = task.id,
+                onProgress = { msg -> emit(SyncProgress(statusText = msg)) }
+            )
+        } catch (e: Exception) {
+            emit(SyncProgress(error = "无法读取远端数据: ${e.message}"))
             return@flow
         }
+        val remoteManifest = remoteState.manifest
 
-        if (remoteManifest == null || remoteManifest.files.isEmpty()) {
-            emit(SyncProgress(error = "远端没有找到任何存档数据"))
-            return@flow
-        }
+        // 注意：这里不能因为「远端为空」就直接返回错误。
+        // 远端被清空属于需要用户确认的异常情况，必须在下面的 diff 阶段生成 remoteWipedOut，
+        // 否则用户只会看到一个无法操作的报错，无法选择「以本地为准重新上传」。
 
         // 2. 读取 Base 快照
         val baseManifest = loadBaseManifest(context, task.id)
@@ -154,12 +337,118 @@ class SyncController(
         val localManifest = LocalFileEngine.generateManifest(task.id, localDir)
 
         // 4. 3-Way 增量 Diff 比对
-        val diff3Way = DiffEngine.compare3Way(baseManifest, localManifest, remoteManifest)
+        val diff3Way = DiffEngine.compare3Way(
+            baseManifest,
+            localManifest,
+            remoteManifest,
+            remotelyDeletedOutsideApp = remoteState.remotelyDeletedOutsideApp.toSet(),
+            remoteManifestMissing = !remoteState.hasStoredManifest,
+            remotelyAddedOutsideApp = remoteState.remotelyAddedOutsideApp.toSet()
+        )
+
+        // 4.1 base 丢失或远端被清空 → 需要用户确认
+        if (diff3Way.needsBaseRebuildChoice) {
+            emit(
+                SyncProgress(
+                    statusText = if (diff3Way.remoteWipedOut) {
+                        "远端目录已被清空（没有任何文件与清单），请确认如何处理"
+                    } else {
+                        "首次同步或基准已丢失：本地与远端都有存档，请选择以哪边为准"
+                    },
+                    needsBaseRebuildChoice = true,
+                    remoteWipedOut = diff3Way.remoteWipedOut
+                )
+            )
+            return@flow
+        }
+
+        // 4.2 存在冲突 → 中止同步，交由 UI 询问用户
+        if (diff3Way.conflicts.isNotEmpty()) {
+            emit(
+                SyncProgress(
+                    statusText = "检测到 ${diff3Way.conflicts.size} 个冲突文件，需要您决定保留哪一边",
+                    conflicts = diff3Way.conflicts
+                )
+            )
+            return@flow
+        }
+
+        // 4.3 远端已删除、本地仍在（且本地未改动）→ 不能替用户决定方向，交给 UI 询问
+        //
+        // 远端少了文件有两种可能，无法从数据上区分：
+        //   a) 用户主动删除了远端文件      → 应删除本地（同步删除）
+        //   b) 在电脑上误删 / 移动了文件    → 应重新上传（以本地为准）
+        // 推送与同步都必须经过这里，不能有任何一条路径直接静默删除本地文件。
+        if (diff3Way.remoteDeletedButLocalExists.isNotEmpty()) {
+            emit(
+                SyncProgress(
+                    statusText = "远端有 ${diff3Way.remoteDeletedButLocalExists.size} 个文件不存在，请选择如何处理",
+                    remoteHasDeletedFiles = true,
+                    remoteDeletedFiles = diff3Way.remoteDeletedButLocalExists
+                )
+            )
+            return@flow
+        }
+
+        // 4.4 远端存在「来源未知」的文件（远端磁盘上有、但 manifest 里没有记录）
+        //
+        // 推送和同步都必须拦截：这些文件不是通过本 App 添加的，来源不可信。
+        // 同步时尤其危险 —— 若直接下载，等于把来历不明的文件带进本地存档目录；
+        // 必须由用户明确选择「同步到本地」还是「删除远端文件」。
+        if (diff3Way.remoteAddedOutsideApp.isNotEmpty()) {
+            emit(
+                SyncProgress(
+                    statusText = "远端有 ${diff3Way.remoteAddedOutsideApp.size} 个来源未知的文件，请选择如何处理",
+                    remoteAddedOutside = diff3Way.remoteAddedOutsideApp
+                )
+            )
+            return@flow
+        }
+
+        // 4.5 本地有未推送的变动（新增/修改/删除）→ 同步会覆盖掉它们，这里只提示，不执行
+        //
+        // 判定：本地相对 base 发生过变化的文件都算。由于 4.2 已排除冲突，
+        // 此时 pushUpload / pushDeleteRemote 里只可能是「本地单方面变动」。
+        val hasLocalUnpushed = diff3Way.pushUpload.isNotEmpty() || diff3Way.pushDeleteRemote.isNotEmpty()
+
         val filesToDownload = diff3Way.pullDownload
         val filesToDeleteLocal = diff3Way.pullDeleteLocal
 
+        // 本地有删除、但远端没删：说明用户删了文件却点了同步，应提示去推送
+        val hasLocalDeletePending = diff3Way.pushDeleteRemote.isNotEmpty()
+
+        if (hasLocalUnpushed && (filesToDownload.isNotEmpty() || filesToDeleteLocal.isNotEmpty())) {
+            // 既有本地未推送变动，又有需要拉取的远端变动 → 不能安全覆盖，提示用户
+            emit(
+                SyncProgress(
+                    statusText = "本地有 ${diff3Way.pushUpload.size + diff3Way.pushDeleteRemote.size} 项变动尚未推送，请先点【推送】",
+                    localHasUnpushedChanges = true
+                )
+            )
+            return@flow
+        }
+
+        if (hasLocalDeletePending && filesToDownload.isEmpty() && filesToDeleteLocal.isEmpty()) {
+            // 只删除了本地文件，远端没有需要拉取的变动 → 提示推送
+            emit(
+                SyncProgress(
+                    statusText = "本地删除了 ${diff3Way.pushDeleteRemote.size} 个文件，请点【推送】以同步删除到远端",
+                    localHasUnpushedChanges = true
+                )
+            )
+            return@flow
+        }
+
         if (filesToDownload.isEmpty() && filesToDeleteLocal.isEmpty()) {
             saveBaseManifest(context, task.id, remoteManifest)
+            // 远端清单丢失但内容一致时，顺手补回清单，避免每次都重新下载校验 MD5
+            if (!remoteState.hasStoredManifest) {
+                runCatching {
+                    smbClient.writeManifest(server, shareName, task.remotePath, remoteManifest)
+                }
+                emit(SyncProgress(statusText = "本地存档已是最新，已自动重建远端清单", isCompleted = true))
+                return@flow
+            }
             emit(SyncProgress(statusText = "本地存档已是最新，无需拉取！", isCompleted = true))
             return@flow
         }
@@ -199,7 +488,7 @@ class SyncController(
             val localFile = File(localDir, fileEntry.relativePath)
             localFile.parentFile?.mkdirs()
 
-            val remotePath = "${task.remotePath}/${fileEntry.relativePath}"
+            val remotePath = joinRemotePath(task.remotePath, fileEntry.relativePath)
             localFile.outputStream().use { output ->
                 val downloadResult = smbClient.downloadFile(server, shareName, remotePath, output)
                 if (downloadResult.isFailure) {
@@ -215,6 +504,441 @@ class SyncController(
         saveBaseManifest(context, task.id, finalLocalManifest)
         emit(SyncProgress(statusText = "同步成功！共处理 $total 项变更喵~", isCompleted = true))
     }.flowOn(Dispatchers.IO)
+
+    // ==================== 远端文件缺失处理 ====================
+
+    /**
+     * 处理「远端文件不存在、本地仍存在」的情况。
+     *
+     * @param applyDelete true = 以远端为准，删除本地对应文件（认为远端是主动删除）
+     *                    false = 以本地为准，把文件重新上传到远端（认为远端是误删）
+     */
+    fun resolveRemoteDeleted(
+        context: Context,
+        task: SyncTask,
+        server: RemoteServer,
+        shareName: String,
+        localDir: File,
+        deletedFiles: List<FileEntry>,
+        applyDelete: Boolean
+    ): Flow<SyncProgress> = flow {
+        var count = 0
+        for (entry in deletedFiles) {
+            count++
+            val localFile = File(localDir, entry.relativePath)
+            emit(
+                SyncProgress(
+                    transferredCount = count,
+                    totalCount = deletedFiles.size,
+                    statusText = if (applyDelete) {
+                        "正在删除本地: ${entry.relativePath}"
+                    } else {
+                        "正在重新上传: ${entry.relativePath}"
+                    }
+                )
+            )
+            if (applyDelete) {
+                if (localFile.exists()) localFile.delete()
+            } else {
+                if (localFile.exists()) {
+                    val remotePath = joinRemotePath(task.remotePath, entry.relativePath)
+                    localFile.inputStream().use { input ->
+                        val r = smbClient.uploadFile(server, shareName, remotePath, input)
+                        if (r.isFailure) {
+                            emit(SyncProgress(error = "上传 ${entry.relativePath} 失败: ${r.exceptionOrNull()?.message}"))
+                            return@flow
+                        }
+                    }
+                }
+            }
+        }
+
+        // 处理完成后刷新 base 与远端清单，避免下次仍判定为异常
+        val localManifest = LocalFileEngine.generateManifest(task.id, localDir)
+        saveBaseManifest(context, task.id, localManifest)
+        runCatching { smbClient.writeManifest(server, shareName, task.remotePath, localManifest) }
+
+        emit(
+            SyncProgress(
+                statusText = if (applyDelete) {
+                    "已按远端为准删除 ${deletedFiles.size} 个本地文件"
+                } else {
+                    "已将 ${deletedFiles.size} 个文件重新上传到远端"
+                },
+                isCompleted = true
+            )
+        )
+    }.flowOn(Dispatchers.IO)
+
+    // ==================== 来源未知文件处理 ====================
+
+    /**
+     * 处理「远端存在来源未知文件」（远端磁盘上有、但 manifest 里没有记录）。
+     *
+     * @param action SYNC = 同步到本地（下载这些文件，视为合法存档）
+     *               DELETE_REMOTE = 删除远端的这些文件（视为垃圾/多余文件）
+     */
+    fun resolveRemoteAddedOutside(
+        context: Context,
+        task: SyncTask,
+        server: RemoteServer,
+        shareName: String,
+        localDir: File,
+        files: List<FileEntry>,
+        action: RemoteAddedAction
+    ): Flow<SyncProgress> = flow {
+        var count = 0
+        for (entry in files) {
+            count++
+            val remotePath = joinRemotePath(task.remotePath, entry.relativePath)
+            when (action) {
+                RemoteAddedAction.SYNC -> {
+                    emit(
+                        SyncProgress(
+                            transferredCount = count,
+                            totalCount = files.size,
+                            statusText = "正在下载: ${entry.relativePath}"
+                        )
+                    )
+                    val target = File(localDir, entry.relativePath)
+                    target.parentFile?.mkdirs()
+                    target.outputStream().use { output ->
+                        val r = smbClient.downloadFile(server, shareName, remotePath, output)
+                        if (r.isFailure) {
+                            emit(SyncProgress(error = "下载 ${entry.relativePath} 失败: ${r.exceptionOrNull()?.message}"))
+                            return@flow
+                        }
+                    }
+                }
+                RemoteAddedAction.DELETE_REMOTE -> {
+                    emit(
+                        SyncProgress(
+                            transferredCount = count,
+                            totalCount = files.size,
+                            statusText = "正在删除远端: ${entry.relativePath}"
+                        )
+                    )
+                    val r = smbClient.deleteItem(server, shareName, remotePath, isDirectory = false)
+                    if (r.isFailure) {
+                        emit(SyncProgress(error = "删除远端 ${entry.relativePath} 失败: ${r.exceptionOrNull()?.message}"))
+                        return@flow
+                    }
+                }
+            }
+        }
+
+        // 处理后刷新基准与远端清单，让这些文件的状态被正式记录
+        val localManifest = LocalFileEngine.generateManifest(task.id, localDir)
+        saveBaseManifest(context, task.id, localManifest)
+        runCatching { smbClient.writeManifest(server, shareName, task.remotePath, localManifest) }
+
+        emit(
+            SyncProgress(
+                statusText = when (action) {
+                    RemoteAddedAction.SYNC -> "已将 ${files.size} 个文件同步到本地"
+                    RemoteAddedAction.DELETE_REMOTE -> "已删除远端 ${files.size} 个文件"
+                },
+                isCompleted = true
+            )
+        )
+    }.flowOn(Dispatchers.IO)
+
+    // ==================== 冲突解决 ====================
+
+    /**
+     * 解决单个文件冲突。
+     *
+     * @param keepLocal true = 以本地为准（上传覆盖远端，或删除远端）
+     *                  false = 以远端为准（下载覆盖本地，或删除本地）
+     */
+    fun resolveConflict(
+        context: Context,
+        task: SyncTask,
+        server: RemoteServer,
+        shareName: String,
+        localDir: File,
+        conflict: FileConflict,
+        keepLocal: Boolean
+    ): Flow<SyncProgress> = flow {
+        val relativePath = conflict.relativePath
+        val localFile = File(localDir, relativePath)
+        val remotePath = joinRemotePath(task.remotePath, relativePath)
+
+        emit(
+            SyncProgress(
+                statusText = "正在解决冲突: $relativePath（${if (keepLocal) "保留本地" else "使用远端"}）"
+            )
+        )
+
+        if (keepLocal) {
+            if (conflict.local != null && localFile.exists()) {
+                // 本地有文件 → 上传覆盖远端
+                localFile.inputStream().use { input ->
+                    val result = smbClient.uploadFile(server, shareName, remotePath, input)
+                    if (result.isFailure) {
+                        emit(SyncProgress(error = "上传 $relativePath 失败: ${result.exceptionOrNull()?.message}"))
+                        return@flow
+                    }
+                }
+            } else {
+                // 本地已删除 → 删除远端
+                val result = smbClient.deleteItem(server, shareName, remotePath, isDirectory = false)
+                if (result.isFailure) {
+                    emit(SyncProgress(error = "删除远端 $relativePath 失败: ${result.exceptionOrNull()?.message}"))
+                    return@flow
+                }
+            }
+        } else {
+            if (conflict.remote != null) {
+                // 远端有文件 → 下载覆盖本地
+                localFile.parentFile?.mkdirs()
+                localFile.outputStream().use { output ->
+                    val result = smbClient.downloadFile(server, shareName, remotePath, output)
+                    if (result.isFailure) {
+                        emit(SyncProgress(error = "下载 $relativePath 失败: ${result.exceptionOrNull()?.message}"))
+                        return@flow
+                    }
+                }
+            } else {
+                // 远端已删除 → 删除本地
+                if (localFile.exists()) {
+                    localFile.delete()
+                }
+            }
+        }
+
+        // 冲突解决后，用当前真实状态刷新 base，避免下次再被判定为冲突
+        val localManifest = LocalFileEngine.generateManifest(task.id, localDir)
+        saveBaseManifest(context, task.id, localManifest)
+        // 同时更新远端清单
+        runCatching {
+            smbClient.writeManifest(server, shareName, task.remotePath, localManifest)
+        }
+
+        emit(SyncProgress(statusText = "冲突已解决: $relativePath", isCompleted = true))
+    }.flowOn(Dispatchers.IO)
+
+    /**
+     * base 丢失且两边都有文件时，按用户选择的方向强制重建基准。
+     *
+     * @param preferLocal true = 以本地为准（整体覆盖远端）；false = 以远端为准（整体覆盖本地）
+     */
+    fun forceRebuild(
+        context: Context,
+        task: SyncTask,
+        server: RemoteServer,
+        shareName: String,
+        localDir: File,
+        preferLocal: Boolean
+    ): Flow<SyncProgress> = flow {
+        emit(SyncProgress(statusText = if (preferLocal) "正在以本地为准重建..." else "正在以远端为准重建..."))
+
+        if (preferLocal) {
+            // 以本地为准：上传所有本地文件，并删除远端多余文件
+            val localManifest = LocalFileEngine.generateManifest(task.id, localDir)
+            val remoteFiles = smbClient.scanRemoteTree(server, shareName, task.remotePath)
+                .getOrElse { err ->
+                    emit(SyncProgress(error = "扫描远端失败: ${err.message}"))
+                    return@flow
+                }
+
+            val localPaths = localManifest.files.map { it.relativePath }.toSet()
+
+            // 1. 删除远端多余文件
+            for ((relPath, item) in remoteFiles) {
+                if (relPath !in localPaths) {
+                    emit(SyncProgress(statusText = "删除远端多余文件: $relPath"))
+                    smbClient.deleteItem(server, shareName, item.path, isDirectory = false)
+                }
+            }
+
+            // 2. 上传本地文件
+            for (entry in localManifest.files) {
+                emit(SyncProgress(statusText = "上传: ${entry.relativePath}"))
+                val file = File(localDir, entry.relativePath)
+                if (!file.exists()) continue
+                val remotePath = joinRemotePath(task.remotePath, entry.relativePath)
+                file.inputStream().use { input ->
+                    val r = smbClient.uploadFile(server, shareName, remotePath, input)
+                    if (r.isFailure) {
+                        emit(SyncProgress(error = "上传 ${entry.relativePath} 失败: ${r.exceptionOrNull()?.message}"))
+                        return@flow
+                    }
+                }
+            }
+
+            // 3. 写清单与 base
+            smbClient.writeManifest(server, shareName, task.remotePath, localManifest)
+            saveBaseManifest(context, task.id, localManifest)
+            emit(SyncProgress(statusText = "已以本地为准重建完成", isCompleted = true))
+        } else {
+            // 以远端为准：删除本地所有文件，再下载远端全部文件
+            val remoteState = buildRemoteManifest(server, shareName, task.remotePath, task.id)
+            val remoteManifest = remoteState.manifest
+
+            // 1. 删除本地多余文件
+            val localManifestBefore = LocalFileEngine.generateManifest(task.id, localDir)
+            val remotePaths = remoteManifest.files.map { it.relativePath }.toSet()
+            for (entry in localManifestBefore.files) {
+                if (entry.relativePath !in remotePaths) {
+                    emit(SyncProgress(statusText = "删除本地多余文件: ${entry.relativePath}"))
+                    File(localDir, entry.relativePath).delete()
+                }
+            }
+
+            // 2. 下载远端全部文件
+            for (entry in remoteManifest.files) {
+                emit(SyncProgress(statusText = "下载: ${entry.relativePath}"))
+                val target = File(localDir, entry.relativePath)
+                target.parentFile?.mkdirs()
+                val remotePath = joinRemotePath(task.remotePath, entry.relativePath)
+                target.outputStream().use { output ->
+                    val r = smbClient.downloadFile(server, shareName, remotePath, output)
+                    if (r.isFailure) {
+                        emit(SyncProgress(error = "下载 ${entry.relativePath} 失败: ${r.exceptionOrNull()?.message}"))
+                        return@flow
+                    }
+                }
+            }
+
+            // 3. 写 base
+            val finalManifest = LocalFileEngine.generateManifest(task.id, localDir)
+            saveBaseManifest(context, task.id, finalManifest)
+            emit(SyncProgress(statusText = "已以远端为准重建完成", isCompleted = true))
+        }
+    }.flowOn(Dispatchers.IO)
+
+    // ==================== 远端真实状态合并 ====================
+
+    /**
+     * 构建「远端真实 Manifest」。
+     *
+     * 这是修复「感知不到远端变化」的核心：
+     * 1. 递归扫描远端目录，得到**真实存在**的文件（名字、大小、时间戳）
+     * 2. 读取远端 manifest.json（如果有），作为 MD5 缓存
+     * 3. 逐个文件：
+     *    - 真实文件存在 且 manifest 里有、且 size 一致 → 复用 manifest 里的 md5（省流量）
+     *    - 其余情况（新增文件、大小变了、manifest 里没有）→ 下载该文件计算 MD5
+     * 4. 只以真实文件为准：manifest 里有、但远端磁盘上已经没有的文件，**不会出现在结果中**
+     *
+     * 这样即使 manifest.json 丢失，或者有人在电脑上手动改了文件，也能得到正确的远端状态。
+     *
+     * @param onProgress 计算 MD5 时的进度回调（可为空）
+     */
+    suspend fun buildRemoteManifest(
+        server: RemoteServer,
+        shareName: String,
+        remoteTaskFolder: String,
+        taskId: String,
+        onProgress: (suspend (String) -> Unit)? = null
+    ): RemoteManifestState {
+        // 1. 扫描远端真实文件
+        val scanResult = smbClient.scanRemoteTree(server, shareName, remoteTaskFolder)
+        val realFiles = scanResult.getOrElse { error ->
+            // 扫描失败必须显式失败，绝不能在远端不可读时假装「远端是空的」，
+            // 否则会把所有本地文件误判为“新增”并重复上传。
+            throw IllegalStateException("扫描远端目录失败: ${error.message}", error)
+        }
+
+        // 2. 读取 manifest.json 作为 MD5 缓存（读不到不影响正确性）
+        val storedManifest = smbClient.readManifest(server, shareName, remoteTaskFolder).getOrNull()
+        val storedMap = storedManifest?.files?.associateBy { it.relativePath } ?: emptyMap()
+
+        // 3. 逐文件确定 MD5
+        val entries = mutableListOf<FileEntry>()
+        val md5Failures = mutableListOf<String>()
+        for ((relativePath, item) in realFiles) {
+            val cached = storedMap[relativePath]
+            // 复用旧 MD5 的前提：大小一致 **且** 修改时间一致。
+            // 只判断大小是不够的——存档经常“覆盖写且大小不变”，此时大小相同但内容已变，
+            // 若复用旧 MD5 就会漏掉这次远端修改。
+            val canReuseMd5 = cached != null &&
+                cached.size == item.size &&
+                cached.lastModified == item.lastModified
+            val md5 = if (canReuseMd5) {
+                cached!!.md5
+            } else {
+                // 需要下载远端文件流式计算 MD5
+                if (onProgress != null) onProgress("正在校验远端文件: $relativePath")
+                val remotePath = joinRemotePath(remoteTaskFolder, relativePath)
+                computeRemoteFileMd5(server, shareName, remotePath)
+                    ?: run {
+                        // 无法读取该远端文件时，跳过它（不用错误的 MD5 污染结果）
+                        md5Failures.add(relativePath)
+                        continue
+                    }
+            }
+            entries.add(
+                FileEntry(
+                    relativePath = relativePath,
+                    size = item.size,
+                    lastModified = item.lastModified,
+                    md5 = md5
+                )
+            )
+        }
+
+        return RemoteManifestState(
+            manifest = Manifest(
+                taskId = taskId,
+                timestamp = System.currentTimeMillis(),
+                files = entries
+            ),
+            hasStoredManifest = storedManifest != null,
+            realFileCount = realFiles.size,
+            md5FailedFiles = md5Failures,
+            // 远端 manifest 里记录过、但磁盘上已经不存在的文件。
+            // 这说明删除操作「没有经过本 App」，属于外部/人为删除（比如在电脑上删的），
+            // 与「A 设备主动删除并推送」有本质区别 —— 后者推送时会同步重写远端 manifest，
+            // 所以那些文件不会出现在这里。
+            remotelyDeletedOutsideApp = storedManifest?.files
+                ?.map { it.relativePath }
+                ?.filter { it !in realFiles.keys }
+                ?: emptyList(),
+            // 远端磁盘上有、但 manifest 里没记录 —— 不是通过本 App 添加的
+            remotelyAddedOutsideApp = if (storedManifest != null) {
+                realFiles.keys.filter { it !in storedMap.keys }
+            } else {
+                emptyList() // manifest 本身不存在时不做此判断（全部视为未知来源）
+            }
+        )
+    }
+
+    /**
+     * 下载远端文件并计算 MD5（不落盘，直接流式计算）
+     */
+    private suspend fun computeRemoteFileMd5(
+        server: RemoteServer,
+        shareName: String,
+        remoteFilePath: String
+    ): String? {
+        return try {
+            val digest = java.security.MessageDigest.getInstance("MD5")
+            val sink = object : java.io.OutputStream() {
+                override fun write(b: Int) {
+                    digest.update(b.toByte())
+                }
+
+                override fun write(b: ByteArray, off: Int, len: Int) {
+                    digest.update(b, off, len)
+                }
+            }
+            val result = smbClient.downloadFile(server, shareName, remoteFilePath, sink)
+            if (result.isFailure) return null
+            digest.digest().joinToString("") { "%02x".format(it) }
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    /**
+     * 拼接远端路径，处理任务目录为空的边界情况
+     */
+    internal fun joinRemotePath(base: String, child: String): String {
+        val cleanBase = base.trim().trim('/')
+        val cleanChild = child.trim().trimStart('/')
+        return if (cleanBase.isEmpty()) cleanChild else "$cleanBase/$cleanChild"
+    }
 
     // ==================== Base 快照管理 ====================
 

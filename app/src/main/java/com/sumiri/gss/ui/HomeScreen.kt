@@ -25,13 +25,18 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.sumiri.gss.R
 import com.sumiri.gss.data.local.LocalFileEngine
+import com.sumiri.gss.data.model.FileEntry
 import com.sumiri.gss.data.model.RemoteServer
 import com.sumiri.gss.data.model.SyncTask
 import com.sumiri.gss.data.remote.SmbStorageClient
+import com.sumiri.gss.sync.ConflictType
 import com.sumiri.gss.sync.DiffEngine
+import com.sumiri.gss.sync.FileConflict
+import com.sumiri.gss.sync.RemoteAddedAction
 import com.sumiri.gss.sync.SyncController
 import kotlinx.coroutines.launch
 import java.io.File
+import java.util.Locale
 
 const val TASK_SYNC_ALL_ID = "SYNC_ALL"
 
@@ -73,6 +78,25 @@ fun HomeScreen(
     var isSmbAvailable by remember { mutableStateOf(false) }
     var isCheckingDiff by remember { mutableStateOf(false) }
 
+    // 冲突处理弹窗状态
+    var pendingConflicts by remember { mutableStateOf<List<FileConflict>>(emptyList()) }
+    var conflictTask by remember { mutableStateOf<SyncTask?>(null) }
+    // 需要选择基准方向（base 丢失）
+    var rebuildChoiceTask by remember { mutableStateOf<SyncTask?>(null) }
+    // 触发基准选择的场景是否为「远端被整体清空」
+    var rebuildIsWipedOut by remember { mutableStateOf(false) }
+    // 远端文件缺失：需要用户决定是删除本地还是重新上传
+    var remoteDeletedTask by remember { mutableStateOf<SyncTask?>(null) }
+    var remoteDeletedList by remember { mutableStateOf<List<FileEntry>>(emptyList()) }
+    // 远端存在来源未知的文件：需要用户决定是同步到本地还是删除远端
+    var remoteAddedTask by remember { mutableStateOf<SyncTask?>(null) }
+    var remoteAddedList by remember { mutableStateOf<List<FileEntry>>(emptyList()) }
+
+    // 弹窗回调（onDismissRequest / onClick 不是 @Composable 上下文）需要的字符串，
+    // 必须在组合阶段提前解析好，不能在 lambda 里调用 stringResource。
+    val msgConflictCancel = stringResource(R.string.conflict_cancel) // 稍后处理
+    val msgCommonCancel = stringResource(R.string.common_cancel)     // 取消
+
     val smbClient = remember { SmbStorageClient() }
     val syncController = remember { SyncController(smbClient) }
 
@@ -97,6 +121,12 @@ fun HomeScreen(
     val msgPushFailedFmt = stringResource(R.string.home_push_failed)             // 任务 %1$s 推送失败: %2$s
     val msgPullProgressFmt = stringResource(R.string.home_pull_progress)         // 正在拉取 (%1$d/%2$d): Task %3$s...
     val msgPullFailedFmt = stringResource(R.string.home_pull_failed)             // 任务 %1$s 同步失败: %2$s
+    val msgConflictFmt = stringResource(R.string.tip_conflict_detected)          // 检测到 %1$d 个冲突文件，点击【推送】或【同步】处理
+    val msgRebuildNeeded = stringResource(R.string.tip_rebuild_needed)           // 缺少同步基准，需先选择以哪边为准
+    val msgRemoteDeletedFmt = stringResource(R.string.tip_remote_deleted)        // 远端已删除 %1$d 个文件，建议执行【同步】
+    val msgRemoteAddedOutsideFmt = stringResource(R.string.tip_remote_added_outside) // 远端有 %1$d 个非同步添加的文件，建议执行【同步】
+    val msgRemoteManifestLost = stringResource(R.string.tip_remote_manifest_lost)    // 远端清单丢失，已通过实际文件重建
+    val msgRemoteManifestRebuilt = stringResource(R.string.tip_remote_manifest_rebuilt) // 已自动补回远端清单，存档内容一致
 
     // 后台连通性预检与 3-Way 变动检测
     LaunchedEffect(currentTask, taskList, server, shareName, isSyncAllMode, refreshTrigger) {
@@ -134,13 +164,72 @@ fun HomeScreen(
             val tasksToCheck = if (isSyncAllMode) taskList else listOfNotNull(currentTask)
             var totalRemoteChanges = 0
             var totalLocalChanges = 0
+            var totalConflicts = 0
+            var totalRemoteDeleted = 0
+            var totalRemoteAddedOutside = 0
+            var needsRebuild = false
+            var remoteManifestLost = false
+            var remoteManifestRebuilt = false
 
             for (taskItem in tasksToCheck) {
                 val localDir = File(taskItem.localUri)
                 val baseManifest = syncController.loadBaseManifest(context, taskItem.id)
                 val localManifest = LocalFileEngine.generateManifest(taskItem.id, localDir)
-                val remoteManifest = smbClient.readManifest(server, shareName, taskItem.remotePath).getOrNull()
-                val diff3Way = DiffEngine.compare3Way(baseManifest, localManifest, remoteManifest)
+                // 远端使用真实扫描结果（而非仅 manifest.json），才能感知外部改动
+                val remoteState = try {
+                    syncController.buildRemoteManifest(
+                        server = server,
+                        shareName = shareName,
+                        remoteTaskFolder = taskItem.remotePath,
+                        taskId = taskItem.id
+                    )
+                } catch (_: Exception) {
+                    // 远端扫描失败时跳过该任务，避免用“空远端”得出错误提示
+                    null
+                }
+                if (remoteState == null) continue
+                val remoteManifest = remoteState.manifest
+                val diff3Way = DiffEngine.compare3Way(
+                    baseManifest,
+                    localManifest,
+                    remoteManifest,
+                    remotelyDeletedOutsideApp = remoteState.remotelyDeletedOutsideApp.toSet(),
+                    remoteManifestMissing = !remoteState.hasStoredManifest,
+                    remotelyAddedOutsideApp = remoteState.remotelyAddedOutsideApp.toSet()
+                )
+
+                // 远端 manifest.json 缺失、且内容已校验一致（无冲突、双方都无待处理变动）
+                // → 说明只是丢了清单文件，直接补回即可，不需要用户操作。
+                // 这必须在「刷新」阶段完成，否则每次刷新都要重新下载远端文件计算 MD5。
+                val canAutoRebuildManifest = !remoteState.hasStoredManifest &&
+                    diff3Way.conflicts.isEmpty() &&
+                    !diff3Way.needsBaseRebuildChoice &&
+                    diff3Way.remoteAddedOutsideApp.isEmpty() &&
+                    diff3Way.remoteDeletedButLocalExists.isEmpty() &&
+                    diff3Way.pushUpload.isEmpty() &&
+                    diff3Way.pushDeleteRemote.isEmpty() &&
+                    remoteManifest.files.isNotEmpty()
+
+                if (canAutoRebuildManifest) {
+                    val rebuilt = runCatching {
+                        smbClient.writeManifest(server, shareName, taskItem.remotePath, remoteManifest)
+                    }
+                    if (rebuilt.isSuccess) {
+                        // 补回成功后视为已同步：清单已恢复，各项计数都不需要增加，
+                        // 也不设置 remoteManifestLost（避免误报「清单丢失」）
+                        remoteManifestRebuilt = true
+                        continue
+                    }
+                }
+
+                // 冲突文件已被排除在 pushUpload / pullDownload 之外，
+                // 必须单独统计，否则会出现“明明有冲突却提示已同步”的错误。
+                totalConflicts += diff3Way.conflicts.size
+                totalRemoteDeleted += diff3Way.remoteDeletedButLocalExists.size
+                totalRemoteAddedOutside += diff3Way.remoteAddedOutsideApp.size
+                if (diff3Way.needsBaseRebuildChoice) needsRebuild = true
+                // 远端 manifest 丢失（但远端仍有文件）→ 需要告知用户基准已重建
+                if (diff3Way.remoteManifestMissing) remoteManifestLost = true
 
                 totalRemoteChanges += diff3Way.pullDownload.size + diff3Way.pullDeleteLocal.size
                 totalLocalChanges += diff3Way.pushUpload.size + diff3Way.pushDeleteRemote.size
@@ -150,13 +239,26 @@ fun HomeScreen(
             val hasLocalChanges = totalLocalChanges > 0
 
             autoCheckTip = when {
+                // 冲突优先级最高：必须先解决，否则推送/同步都会中止
+                totalConflicts > 0 -> msgConflictFmt.format(totalConflicts)
+                needsRebuild -> msgRebuildNeeded
+                // 远端删了文件但本地还在：应点同步
+                totalRemoteDeleted > 0 && !hasLocalChanges -> msgRemoteDeletedFmt.format(totalRemoteDeleted)
+                // 远端有绕过 App 加入的文件：提醒用户注意来源
+                totalRemoteAddedOutside > 0 && !hasLocalChanges -> msgRemoteAddedOutsideFmt.format(totalRemoteAddedOutside)
+                // 远端 manifest 丢失但内容一致：告知基准已重建
+                remoteManifestLost && !hasRemoteChanges && !hasLocalChanges -> msgRemoteManifestLost
                 hasRemoteChanges && hasLocalChanges -> msgBothChanged
                 hasRemoteChanges -> msgRemoteChangedFmt.format(totalRemoteChanges)
                 hasLocalChanges -> msgLocalChangedFmt.format(totalLocalChanges)
+                // 刷新时自动补回了远端清单（内容本来就一致）
+                remoteManifestRebuilt -> msgRemoteManifestRebuilt
                 else -> msgFullySynced
             }
             autoCheckState = when {
-                hasRemoteChanges || hasLocalChanges -> AutoCheckState.INFO
+                totalConflicts > 0 || needsRebuild -> AutoCheckState.ERROR
+                hasRemoteChanges || hasLocalChanges || totalRemoteDeleted > 0 ||
+                    totalRemoteAddedOutside > 0 || remoteManifestLost -> AutoCheckState.INFO
                 else -> AutoCheckState.SYNCED
             }
         }
@@ -286,10 +388,31 @@ fun HomeScreen(
                             targetLocalDir.mkdirs()
                             logText = msgPushProgressFmt.format(index + 1, tasksToSync.size, taskItem.id) // 正在推送 (%1$d/%2$d): Task %3$s...
                             syncController.pushToSmb(context, taskItem, server, shareName, targetLocalDir).collect { progress ->
+                                // 冲突 / 需要选择基准：记下现场，等循环结束后弹窗
+                                if (progress.conflicts.isNotEmpty()) {
+                                    pendingConflicts = progress.conflicts
+                                    conflictTask = taskItem
+                                }
+                                if (progress.needsBaseRebuildChoice) {
+                                    rebuildChoiceTask = taskItem
+                                    rebuildIsWipedOut = progress.remoteWipedOut
+                                }
+                                // 远端文件缺失：弹窗让用户决定是删除本地还是重新上传
+                                if (progress.remoteHasDeletedFiles && progress.remoteDeletedFiles.isNotEmpty()) {
+                                    remoteDeletedTask = taskItem
+                                    remoteDeletedList = progress.remoteDeletedFiles
+                                }
+                                // 远端存在来源未知的文件：弹窗让用户选择同步或删除
+                                if (progress.remoteAddedOutside.isNotEmpty()) {
+                                    remoteAddedTask = taskItem
+                                    remoteAddedList = progress.remoteAddedOutside
+                                }
                                 logText = progress.error?.let {
                                     msgPushFailedFmt.format(taskItem.id, it) // 任务 %1$s 推送失败: %2$s
                                 } ?: progress.statusText
                             }
+                            // 出现需要用户决策的情况时，停止后续任务
+                            if (pendingConflicts.isNotEmpty() || rebuildChoiceTask != null || remoteDeletedTask != null || remoteAddedTask != null) break
                         }
                         refreshTrigger++
                         isOperating = false
@@ -315,10 +438,28 @@ fun HomeScreen(
                             targetLocalDir.mkdirs()
                             logText = msgPullProgressFmt.format(index + 1, tasksToSync.size, taskItem.id) // 正在拉取 (%1$d/%2$d): Task %3$s...
                             syncController.pullFromSmb(context, taskItem, server, shareName, targetLocalDir).collect { progress ->
+                                if (progress.conflicts.isNotEmpty()) {
+                                    pendingConflicts = progress.conflicts
+                                    conflictTask = taskItem
+                                }
+                                if (progress.needsBaseRebuildChoice) {
+                                    rebuildChoiceTask = taskItem
+                                    rebuildIsWipedOut = progress.remoteWipedOut
+                                }
+                                if (progress.remoteHasDeletedFiles && progress.remoteDeletedFiles.isNotEmpty()) {
+                                    remoteDeletedTask = taskItem
+                                    remoteDeletedList = progress.remoteDeletedFiles
+                                }
+                                // 远端存在来源未知的文件：弹窗让用户选择同步或删除
+                                if (progress.remoteAddedOutside.isNotEmpty()) {
+                                    remoteAddedTask = taskItem
+                                    remoteAddedList = progress.remoteAddedOutside
+                                }
                                 logText = progress.error?.let {
                                     msgPullFailedFmt.format(taskItem.id, it) // 任务 %1$s 同步失败: %2$s
                                 } ?: progress.statusText
                             }
+                            if (pendingConflicts.isNotEmpty() || rebuildChoiceTask != null || remoteDeletedTask != null || remoteAddedTask != null) break
                         }
                         refreshTrigger++
                         isOperating = false
@@ -551,4 +692,468 @@ fun HomeScreen(
             }
         )
     }
+
+    // ==================== 冲突处理弹窗 ====================
+    if (pendingConflicts.isNotEmpty() && conflictTask != null) {
+        val task = conflictTask!!
+        val conflict = pendingConflicts.first()
+
+        AlertDialog(
+            onDismissRequest = {
+                pendingConflicts = emptyList()
+                conflictTask = null
+                logText = msgConflictCancel
+            },
+            title = { Text(stringResource(R.string.conflict_dialog_title)) }, // 存档冲突
+            text = {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Text(
+                        text = stringResource(R.string.conflict_dialog_message), // 以下文件本地与远端都有不同的改动，请选择要保留的版本：
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    // 当前冲突文件
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        shape = MaterialTheme.shapes.small,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(10.dp)) {
+                            Text(conflict.relativePath, style = MaterialTheme.typography.titleSmall)
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = when (conflict.type) {
+                                    ConflictType.BOTH_MODIFIED -> stringResource(R.string.conflict_type_both_modified)
+                                    ConflictType.LOCAL_DELETED_REMOTE_MODIFIED -> stringResource(R.string.conflict_type_local_deleted)
+                                    ConflictType.REMOTE_DELETED_LOCAL_MODIFIED -> stringResource(R.string.conflict_type_remote_deleted)
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = "本地: " + (conflict.local?.let { formatSize(it.size) + " / " + formatTime(it.lastModified) } ?: "已删除"),
+                                style = MaterialTheme.typography.labelSmall
+                            )
+                            Text(
+                                text = "远端: " + (conflict.remote?.let { formatSize(it.size) + " / " + formatTime(it.lastModified) } ?: "已删除"),
+                                style = MaterialTheme.typography.labelSmall
+                            )
+                        }
+                    }
+                    if (pendingConflicts.size > 1) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = "还有 ${pendingConflicts.size - 1} 个冲突待处理",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                // 按钮顺序：使用远端 → 保留本地 → 稍后处理
+                Row {
+                    TextButton(
+                        onClick = {
+                            coroutineScope.launch {
+                                isOperating = true
+                                syncController.resolveConflict(
+                                    context = context,
+                                    task = task,
+                                    server = server,
+                                    shareName = shareName,
+                                    localDir = File(task.localUri),
+                                    conflict = conflict,
+                                    keepLocal = false
+                                ).collect { progress ->
+                                    logText = progress.error
+                                        ?: progress.statusText
+                                }
+                                val remain = pendingConflicts.drop(1)
+                                pendingConflicts = remain
+                                if (remain.isEmpty()) {
+                                    conflictTask = null
+                                    refreshTrigger++
+                                }
+                                isOperating = false
+                            }
+                        },
+                        enabled = !isOperating
+                    ) {
+                        Text(stringResource(R.string.conflict_keep_remote)) // 使用远端
+                    }
+                    TextButton(
+                        onClick = {
+                            coroutineScope.launch {
+                                isOperating = true
+                                syncController.resolveConflict(
+                                    context = context,
+                                    task = task,
+                                    server = server,
+                                    shareName = shareName,
+                                    localDir = File(task.localUri),
+                                    conflict = conflict,
+                                    keepLocal = true
+                                ).collect { progress ->
+                                    logText = progress.error
+                                        ?: progress.statusText
+                                }
+                                val remain = pendingConflicts.drop(1)
+                                pendingConflicts = remain
+                                if (remain.isEmpty()) {
+                                    conflictTask = null
+                                    refreshTrigger++
+                                }
+                                isOperating = false
+                            }
+                        },
+                        enabled = !isOperating
+                    ) {
+                        Text(stringResource(R.string.conflict_keep_local)) // 保留本地
+                    }
+                    TextButton(
+                        onClick = {
+                            pendingConflicts = emptyList()
+                            conflictTask = null
+                            logText = msgConflictCancel // 稍后处理
+                        }
+                    ) {
+                        Text(stringResource(R.string.conflict_cancel))
+                    }
+                }
+            }
+        )
+    }
+
+    // ==================== 远端文件缺失弹窗 ====================
+    if (remoteDeletedTask != null && remoteDeletedList.isNotEmpty()) {
+        val task = remoteDeletedTask!!
+        AlertDialog(
+            onDismissRequest = {
+                remoteDeletedTask = null
+                remoteDeletedList = emptyList()
+                logText = msgCommonCancel
+            },
+            title = { Text(stringResource(R.string.remote_deleted_dialog_title)) }, // 远端文件不存在
+            text = {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Text(
+                        text = stringResource(R.string.remote_deleted_dialog_message), // 以下文件在远端已不存在…
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        shape = MaterialTheme.shapes.small,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(10.dp)) {
+                            remoteDeletedList.take(8).forEach { entry ->
+                                Text(
+                                    text = entry.relativePath,
+                                    style = MaterialTheme.typography.labelSmall
+                                )
+                            }
+                            if (remoteDeletedList.size > 8) {
+                                Text(
+                                    text = "... 共 ${remoteDeletedList.size} 个文件",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        coroutineScope.launch {
+                            isOperating = true
+                            syncController.resolveRemoteDeleted(
+                                context = context,
+                                task = task,
+                                server = server,
+                                shareName = shareName,
+                                localDir = File(task.localUri),
+                                deletedFiles = remoteDeletedList,
+                                applyDelete = true
+                            ).collect { progress -> logText = progress.error ?: progress.statusText }
+                            remoteDeletedTask = null
+                            remoteDeletedList = emptyList()
+                            refreshTrigger++
+                            isOperating = false
+                        }
+                    },
+                    enabled = !isOperating
+                ) {
+                    Text(stringResource(R.string.remote_deleted_apply_delete)) // 同步删除（以远端为准）
+                }
+            },
+            dismissButton = {
+                Row {
+                    TextButton(
+                        onClick = {
+                            coroutineScope.launch {
+                                isOperating = true
+                                syncController.resolveRemoteDeleted(
+                                    context = context,
+                                    task = task,
+                                    server = server,
+                                    shareName = shareName,
+                                    localDir = File(task.localUri),
+                                    deletedFiles = remoteDeletedList,
+                                    applyDelete = false
+                                ).collect { progress -> logText = progress.error ?: progress.statusText }
+                                remoteDeletedTask = null
+                                remoteDeletedList = emptyList()
+                                refreshTrigger++
+                                isOperating = false
+                            }
+                        },
+                        enabled = !isOperating
+                    ) {
+                        Text(stringResource(R.string.remote_deleted_restore)) // 重新上传（以本地为准）
+                    }
+                    TextButton(onClick = {
+                        remoteDeletedTask = null
+                        remoteDeletedList = emptyList()
+                        logText = msgCommonCancel
+                    }) {
+                        Text(stringResource(R.string.common_cancel))
+                    }
+                }
+            }
+        )
+    }
+
+    // ==================== 来源未知的远端文件弹窗 ====================
+    if (remoteAddedTask != null && remoteAddedList.isNotEmpty()) {
+        val task = remoteAddedTask!!
+        AlertDialog(
+            onDismissRequest = {
+                remoteAddedTask = null
+                remoteAddedList = emptyList()
+                logText = msgCommonCancel
+            },
+            title = { Text(stringResource(R.string.remote_added_dialog_title)) }, // 远端存在未知来源文件
+            text = {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Text(
+                        text = stringResource(R.string.remote_added_dialog_message), // 以下文件在远端存在，但不是通过本应用添加的…
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        shape = MaterialTheme.shapes.small,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(10.dp)) {
+                            remoteAddedList.take(8).forEach { entry ->
+                                Text(
+                                    text = "${entry.relativePath}  (${formatSize(entry.size)})",
+                                    style = MaterialTheme.typography.labelSmall
+                                )
+                            }
+                            if (remoteAddedList.size > 8) {
+                                Text(
+                                    text = "... 共 ${remoteAddedList.size} 个文件",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Row {
+                    // 顺序：同步到本地 → 删除远端文件 → 取消
+                    TextButton(
+                        onClick = {
+                            coroutineScope.launch {
+                                isOperating = true
+                                syncController.resolveRemoteAddedOutside(
+                                    context = context,
+                                    task = task,
+                                    server = server,
+                                    shareName = shareName,
+                                    localDir = File(task.localUri),
+                                    files = remoteAddedList,
+                                    action = RemoteAddedAction.SYNC
+                                ).collect { progress -> logText = progress.error ?: progress.statusText }
+                                remoteAddedTask = null
+                                remoteAddedList = emptyList()
+                                refreshTrigger++
+                                isOperating = false
+                            }
+                        },
+                        enabled = !isOperating
+                    ) {
+                        Text(stringResource(R.string.remote_added_sync)) // 同步到本地
+                    }
+                    TextButton(
+                        onClick = {
+                            coroutineScope.launch {
+                                isOperating = true
+                                syncController.resolveRemoteAddedOutside(
+                                    context = context,
+                                    task = task,
+                                    server = server,
+                                    shareName = shareName,
+                                    localDir = File(task.localUri),
+                                    files = remoteAddedList,
+                                    action = RemoteAddedAction.DELETE_REMOTE
+                                ).collect { progress -> logText = progress.error ?: progress.statusText }
+                                remoteAddedTask = null
+                                remoteAddedList = emptyList()
+                                refreshTrigger++
+                                isOperating = false
+                            }
+                        },
+                        enabled = !isOperating
+                    ) {
+                        Text(
+                            text = stringResource(R.string.remote_added_delete), // 删除远端文件
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
+                    TextButton(onClick = {
+                        remoteAddedTask = null
+                        remoteAddedList = emptyList()
+                        logText = msgCommonCancel
+                    }) {
+                        Text(stringResource(R.string.common_cancel))
+                    }
+                }
+            }
+        )
+    }
+
+    // ==================== 基准选择弹窗（base 丢失 / 远端被清空） ====================
+    if (rebuildChoiceTask != null) {
+        val task = rebuildChoiceTask!!
+        AlertDialog(
+            onDismissRequest = {
+                rebuildChoiceTask = null
+                logText = msgCommonCancel
+            },
+            title = {
+                Text(
+                    if (rebuildIsWipedOut) {
+                        stringResource(R.string.rebuild_wiped_title) // 远端存档已被清空
+                    } else {
+                        stringResource(R.string.rebuild_dialog_title) // 选择基准版本
+                    }
+                )
+            },
+            text = {
+                Text(
+                    if (rebuildIsWipedOut) {
+                        stringResource(R.string.rebuild_wiped_message) // 远端目录中已没有任何文件与清单…
+                    } else {
+                        stringResource(R.string.rebuild_dialog_message) // 本地与远端都有存档，但缺少同步基准…
+                    }
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        coroutineScope.launch {
+                            isOperating = true
+                            val localDir = File(task.localUri)
+                            localDir.mkdirs()
+                            // 以本地为准：直接推送（远端整体被本地覆盖）
+                            syncController.forceRebuild(
+                                context = context,
+                                task = task,
+                                server = server,
+                                shareName = shareName,
+                                localDir = localDir,
+                                preferLocal = true
+                            ).collect { progress -> logText = progress.error ?: progress.statusText }
+                            rebuildChoiceTask = null
+                            rebuildIsWipedOut = false
+                            refreshTrigger++
+                            isOperating = false
+                        }
+                    },
+                    enabled = !isOperating
+                ) {
+                    Text(
+                        if (rebuildIsWipedOut) {
+                            stringResource(R.string.rebuild_wiped_push) // 以本地为准，重新上传到远端
+                        } else {
+                            stringResource(R.string.rebuild_use_local) // 以本地为准（覆盖远端）
+                        }
+                    )
+                }
+            },
+            dismissButton = {
+                Row {
+                    // 远端被清空时，远端没有任何文件，「以远端为准」等价于清空本地，因此不提供该选项
+                    if (!rebuildIsWipedOut) {
+                        TextButton(
+                            onClick = {
+                                coroutineScope.launch {
+                                    isOperating = true
+                                    val localDir = File(task.localUri)
+                                    localDir.mkdirs()
+                                    // 以远端为准：从远端整体下载（本地被覆盖）
+                                    syncController.forceRebuild(
+                                        context = context,
+                                        task = task,
+                                        server = server,
+                                        shareName = shareName,
+                                        localDir = localDir,
+                                        preferLocal = false
+                                    ).collect { progress -> logText = progress.error ?: progress.statusText }
+                                    rebuildChoiceTask = null
+                                    rebuildIsWipedOut = false
+                                    refreshTrigger++
+                                    isOperating = false
+                                }
+                            },
+                            enabled = !isOperating
+                        ) {
+                            Text(stringResource(R.string.rebuild_use_remote)) // 以远端为准（覆盖本地）
+                        }
+                    }
+                    TextButton(onClick = {
+                        rebuildChoiceTask = null
+                        rebuildIsWipedOut = false
+                        logText = msgCommonCancel
+                    }) {
+                        Text(
+                            if (rebuildIsWipedOut) {
+                                stringResource(R.string.rebuild_wiped_cancel) // 暂不处理
+                            } else {
+                                stringResource(R.string.common_cancel)
+                            }
+                        )
+                    }
+                }
+            }
+        )
+    }
+}
+
+/** 格式化文件大小，用于冲突弹窗展示 */
+private fun formatSize(bytes: Long): String {
+    if (bytes < 1024) return "$bytes B"
+    val kb = bytes / 1024.0
+    return if (kb < 1024) {
+        String.format(Locale.US, "%.1f KB", kb)
+    } else {
+        String.format(Locale.US, "%.2f MB", kb / 1024.0)
+    }
+}
+
+/** 格式化时间，用于冲突弹窗展示 */
+private fun formatTime(millis: Long): String {
+    if (millis <= 0) return "-"
+    val fmt = java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.getDefault())
+    return fmt.format(java.util.Date(millis))
 }

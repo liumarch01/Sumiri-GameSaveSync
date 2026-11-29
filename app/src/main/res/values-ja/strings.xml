@@ -157,4 +157,39 @@
     <string name="update_failed_http">获取更新失败 (HTTP %1$d)</string>
     <string name="update_failed">检查更新失败: %1$s</string>
     <string name="update_failed_network">网络异常</string>
+    <!-- 冲突与合并 -->
+    <string name="conflict_dialog_title">存档冲突</string>
+    <string name="conflict_dialog_message">以下文件本地与远端都有不同的改动，请选择要保留的版本：</string>
+    <string name="conflict_keep_local">保留本地</string>
+    <string name="conflict_keep_remote">使用远端</string>
+    <string name="conflict_keep_both">两份都留</string>
+    <string name="conflict_cancel">稍后处理</string>
+    <string name="conflict_type_both_modified">两边都修改了</string>
+    <string name="conflict_type_local_deleted">本地已删除，远端修改过</string>
+    <string name="conflict_type_remote_deleted">远端已删除，本地修改过</string>
+    <string name="rebuild_dialog_title">选择基准版本</string>
+    <string name="rebuild_dialog_message">本地与远端都有存档，但缺少同步基准（首次同步或基准已丢失），请选择以哪一边为准：</string>
+    <string name="rebuild_use_local">以本地为准（覆盖远端）</string>
+    <string name="rebuild_use_remote">以远端为准（覆盖本地）</string>
+    <string name="tip_local_must_push">本地有变动尚未推送，请先点【推送】</string>
+    <string name="tip_conflict_detected">检测到 %1$d 个冲突文件，点击【推送】或【同步】处理</string>
+    <string name="tip_rebuild_needed">缺少同步基准，需先选择以哪边为准</string>
+    <string name="tip_remote_deleted">远端已删除 %1$d 个文件，建议执行【同步】</string>
+    <!-- 远端文件缺失处理 -->
+    <string name="remote_deleted_dialog_title">远端文件不存在</string>
+    <string name="remote_deleted_dialog_message">以下文件在远端已不存在。可能是您在远端主动删除，也可能是在电脑上误删/移动。请选择如何处理：</string>
+    <string name="remote_deleted_apply_delete">同步删除</string>
+    <string name="remote_deleted_restore">重新上传</string>
+    <string name="rebuild_wiped_title">远端存档已被清空</string>
+    <string name="rebuild_wiped_message">远端目录中已没有任何文件与清单，可能是被误删、或共享路径配置有误。请选择如何处理（不会自动执行任何操作）：</string>
+    <string name="rebuild_wiped_push">以本地为准，重新上传到远端</string>
+    <string name="rebuild_wiped_cancel">暂不处理</string>
+    <string name="tip_remote_added_outside">远端有 %1$d 个非同步添加的文件，建议执行【同步】</string>
+    <string name="tip_remote_manifest_lost">远端清单丢失，已通过实际文件重建基准</string>
+    <!-- 来源未知的远端文件 -->
+    <string name="remote_added_dialog_title">远端存在未知来源文件</string>
+    <string name="remote_added_dialog_message">以下文件在远端存在，但不是通过本应用添加的（可能是在电脑上手动拷入）。请选择如何处理：</string>
+    <string name="remote_added_sync">同步到本地</string>
+    <string name="remote_added_delete">删除远端文件</string>
+    <string name="tip_remote_manifest_rebuilt">已自动补回远端清单，存档内容一致</string>
 </resources>

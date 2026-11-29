@@ -23,6 +23,14 @@ import java.io.OutputStream
  */
 class SmbStorageClient(private val gson: Gson = Gson()) {
 
+    companion object {
+        /** 远端清单文件名 */
+        const val MANIFEST_FILE_NAME = "manifest.json"
+
+        /** 临时清单文件名，用于原子写入 */
+        private const val MANIFEST_TMP_NAME = "manifest.json.tmp"
+    }
+
     /**
      * 测试 Windows 共享文件夹连接是否成功
      */
@@ -62,6 +70,76 @@ class SmbStorageClient(private val gson: Gson = Gson()) {
     }
 
     /**
+     * 递归扫描远端目录，返回所有文件的真实状态（相对 rootPath 的路径）。
+     *
+     * 与 [readManifest] 的区别：这里读取的是**远端存储上的真实文件**，而不是 App 自己写的清单。
+     * 因此可以感知到「在其他设备/电脑上手动增删改」的变化。
+     *
+     * 注意：本方法不计算 MD5（那是同步层的事），只返回大小与时间戳。
+     *
+     * @param rootPath 要扫描的根目录（相对共享名），空串表示共享根目录
+     * @return 相对路径 -> RemoteFileItem 的映射；路径统一使用 '/' 分隔
+     */
+    suspend fun scanRemoteTree(
+        server: RemoteServer,
+        shareName: String,
+        rootPath: String = ""
+    ): Result<Map<String, RemoteFileItem>> = withContext(Dispatchers.IO) {
+        runCatching {
+            val cleanRoot = normalizePath(rootPath)
+            val result = LinkedHashMap<String, RemoteFileItem>()
+            executeOnShare(server, shareName) { share ->
+                scanDirectoryRecursive(share, cleanRoot, "", result)
+            }
+            result
+        }.mapFailure { translateException(it) }
+    }
+
+    /**
+     * 递归扫描单个目录。currentRelative 是相对扫描根的路径（"" 表示根）。
+     */
+    private fun scanDirectoryRecursive(
+        share: DiskShare,
+        absoluteDirPath: String,
+        currentRelative: String,
+        result: MutableMap<String, RemoteFileItem>
+    ) {
+        // 目录不存在时直接返回（例如远端还是空目录）
+        if (absoluteDirPath.isNotEmpty() && !share.folderExists(absoluteDirPath)) {
+            return
+        }
+
+        val entries = try {
+            share.list(absoluteDirPath)
+        } catch (_: Exception) {
+            // 单个子目录不可读时不影响整体扫描
+            return
+        }
+
+        for (info in entries) {
+            if (info.fileName == "." || info.fileName == "..") continue
+            val isDir = (info.fileAttributes and 0x10L) != 0L
+            val childRelative = if (currentRelative.isEmpty()) info.fileName else "$currentRelative/${info.fileName}"
+            val childAbsolute = if (absoluteDirPath.isEmpty()) info.fileName else "$absoluteDirPath/${info.fileName}"
+
+            if (isDir) {
+                scanDirectoryRecursive(share, childAbsolute, childRelative, result)
+            } else {
+                // 清单文件及其临时文件都不参与文件同步
+                val fileName = info.fileName
+                if (fileName == MANIFEST_FILE_NAME || fileName == MANIFEST_TMP_NAME) continue
+                result[childRelative] = RemoteFileItem(
+                    name = fileName,
+                    path = childAbsolute,
+                    isDirectory = false,
+                    size = info.endOfFile,
+                    lastModified = info.changeTime.toEpochMillis()
+                )
+            }
+        }
+    }
+
+    /**
      * 在 SMB 远端创建新文件夹
      */
     suspend fun createDirectory(
@@ -97,7 +175,7 @@ class SmbStorageClient(private val gson: Gson = Gson()) {
                 if (isDirectory) {
                     share.openDirectory(
                         cleanOld,
-                        setOf(AccessMask.DELETE, AccessMask.GENERIC_WRITE),
+                        setOf(AccessMask.DELETE, AccessMask.GENERIC_WRITE, AccessMask.FILE_READ_ATTRIBUTES),
                         null,
                         SMB2ShareAccess.ALL,
                         SMB2CreateDisposition.FILE_OPEN,
@@ -108,7 +186,7 @@ class SmbStorageClient(private val gson: Gson = Gson()) {
                 } else {
                     share.openFile(
                         cleanOld,
-                        setOf(AccessMask.DELETE, AccessMask.GENERIC_WRITE),
+                        setOf(AccessMask.DELETE, AccessMask.GENERIC_WRITE, AccessMask.FILE_READ_ATTRIBUTES),
                         null,
                         SMB2ShareAccess.ALL,
                         SMB2CreateDisposition.FILE_OPEN,
@@ -157,14 +235,19 @@ class SmbStorageClient(private val gson: Gson = Gson()) {
         remoteTaskFolder: String
     ): Result<Manifest?> = withContext(Dispatchers.IO) {
         runCatching {
-            val manifestPath = normalizePath("$remoteTaskFolder/manifest.json")
+            val manifestPath = normalizePath("$remoteTaskFolder/$MANIFEST_FILE_NAME")
             val content = readFileToString(server, shareName, manifestPath) ?: return@runCatching null
             gson.fromJson(content, Manifest::class.java)
         }.mapFailure { translateException(it) }
     }
 
     /**
-     * 将 Manifest 清单文件上传到 SMB 远端
+     * 将 Manifest 清单文件上传到 SMB 远端。
+     *
+     * 采用「直接覆盖写」而不是 tmp+rename：
+     * SMB 的 rename 需要 FILE_RENAME 权限，且部分服务器（如 Windows 共享）对
+     * 已打开/刚写入的文件做 rename 会返回 ACCESS_DENIED，导致“实际已成功却报错”。
+     * 为保证稳定性，这里直接覆盖写入正式文件。
      */
     suspend fun writeManifest(
         server: RemoteServer,
@@ -173,10 +256,29 @@ class SmbStorageClient(private val gson: Gson = Gson()) {
         manifest: Manifest
     ): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
-            val manifestPath = normalizePath("$remoteTaskFolder/manifest.json")
+            val folder = normalizePath(remoteTaskFolder)
+            val finalPath = normalizePath("$folder/$MANIFEST_FILE_NAME")
             val jsonString = gson.toJson(manifest)
-            writeStringToFile(server, shareName, manifestPath, jsonString)
+
+            writeStringToFile(server, shareName, finalPath, jsonString)
+
+            // 清理可能残留的临时文件（旧版本遗留）
+            cleanupManifestTmp(server, shareName, folder)
         }.mapFailure { translateException(it) }
+    }
+
+    /**
+     * 删除可能残留的 manifest.json.tmp。失败不视为错误。
+     */
+    private fun cleanupManifestTmp(server: RemoteServer, shareName: String, folder: String) {
+        runCatching {
+            val tmpPath = normalizePath("$folder/$MANIFEST_TMP_NAME")
+            executeOnShare(server, shareName) { share ->
+                if (share.fileExists(tmpPath)) {
+                    share.rm(tmpPath)
+                }
+            }
+        }
     }
 
     /**

@@ -25,6 +25,7 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
 import androidx.compose.material3.*
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -176,6 +177,10 @@ fun FileManagerScreen(
     var remoteFiles by remember { mutableStateOf<List<RemoteFileItem>>(emptyList()) }
     var isRemoteLoading by remember { mutableStateOf(false) }
     var remoteError by remember { mutableStateOf<String?>(null) }
+
+    // 下拉刷新状态（本地 / 远端各一个）
+    var isLocalRefreshing by remember { mutableStateOf(false) }
+    var isRemoteRefreshing by remember { mutableStateOf(false) }
 
     // 自动加载远端目录
     LaunchedEffect(server, shareName, currentRemotePath, showHiddenFiles, refreshCounter) {
@@ -406,7 +411,17 @@ fun FileManagerScreen(
                             }
                         },
                         onRenameClick = { showRenameDialog = true },
-                        onDeleteClick = { showDeleteDialog = true }
+                        onDeleteClick = { showDeleteDialog = true },
+                        isRefreshing = isLocalRefreshing,
+                        onRefresh = {
+                            isLocalRefreshing = true
+                            coroutineScope.launch {
+                                // 本地列表由 refreshCounter 触发重建，这里稍作延迟以便看到刷新指示器
+                                delay(300)
+                                refreshCounter++
+                                isLocalRefreshing = false
+                            }
+                        }
                     )
                 }
 
@@ -489,13 +504,43 @@ fun FileManagerScreen(
                             }
                         }
                         remoteError != null -> {
-                            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                Text(
-                                    text = remoteError ?: "",
-                                    color = MaterialTheme.colorScheme.error,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    modifier = Modifier.padding(8.dp)
-                                )
+                            // 加载失败时也支持下拉重试，否则用户只能离开页面再回来
+                            PullToRefreshBox(
+                                isRefreshing = isRemoteRefreshing,
+                                onRefresh = {
+                                    isRemoteRefreshing = true
+                                    coroutineScope.launch {
+                                        remoteError = null
+                                        val res = smbClient.listRemoteFiles(server, shareName, currentRemotePath)
+                                        res.onSuccess { list ->
+                                            remoteFiles = list
+                                                .filter { item -> showHiddenFiles || !isHiddenFile(item.name) }
+                                                .sortedWith(compareBy({ !it.isDirectory }, { it.name.lowercase() }))
+                                        }.onFailure { err ->
+                                            remoteError = err.message ?: msgRemoteError
+                                        }
+                                        isRemoteRefreshing = false
+                                    }
+                                },
+                                modifier = Modifier.fillMaxSize()
+                            ) {
+                                LazyColumn(modifier = Modifier.fillMaxSize()) {
+                                    item {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(360.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                text = remoteError ?: "",
+                                                color = MaterialTheme.colorScheme.error,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                modifier = Modifier.padding(8.dp)
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
                         else -> {
@@ -532,7 +577,24 @@ fun FileManagerScreen(
                                     }
                                 },
                                 onRenameClick = { showRenameDialog = true },
-                                onDeleteClick = { showDeleteDialog = true }
+                                onDeleteClick = { showDeleteDialog = true },
+                                isRefreshing = isRemoteRefreshing,
+                                onRefresh = {
+                                    isRemoteRefreshing = true
+                                    coroutineScope.launch {
+                                        // 重新拉取当前远端目录，保留当前路径
+                                        remoteError = null
+                                        val res = smbClient.listRemoteFiles(server, shareName, currentRemotePath)
+                                        res.onSuccess { list ->
+                                            remoteFiles = list
+                                                .filter { item -> showHiddenFiles || !isHiddenFile(item.name) }
+                                                .sortedWith(compareBy({ !it.isDirectory }, { it.name.lowercase() }))
+                                        }.onFailure { err ->
+                                            remoteError = err.message ?: msgRemoteError // 读取远端目录失败
+                                        }
+                                        isRemoteRefreshing = false
+                                    }
+                                }
                             )
                         }
                     }
@@ -698,7 +760,7 @@ private fun formatFileSize(bytes: Long): String {
     return String.format(Locale.US, "%.1f %cB", value, pre)
 }
 
-@OptIn(ExperimentalFoundationApi::class)
+@OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
 @Composable
 private fun FilePaneListView(
     items: List<RemoteFileItem>,
@@ -711,52 +773,69 @@ private fun FilePaneListView(
     onOpenWithClick: (RemoteFileItem) -> Unit,
     onCopyClick: (RemoteFileItem) -> Unit,
     onRenameClick: () -> Unit,
-    onDeleteClick: () -> Unit
+    onDeleteClick: () -> Unit,
+    isRefreshing: Boolean = false,
+    onRefresh: () -> Unit = {}
 ) {
-    if (items.isEmpty()) {
-        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Text(emptyText, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(4.dp))
-        }
-    } else {
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(vertical = 2.dp)
-        ) {
-            items(items) { item ->
-                val isSelectedForMenu = activeItemForMenu?.first == isLocalPane && activeItemForMenu.second.path == item.path
-
-                Box(modifier = Modifier.fillMaxWidth()) {
-                    // MT管理器风格高密度行 (~38dp 高度)
-                    Row(
+    PullToRefreshBox(
+        isRefreshing = isRefreshing,
+        onRefresh = onRefresh,
+        modifier = Modifier.fillMaxSize()
+    ) {
+        if (items.isEmpty()) {
+            // 空目录时也保留可下拉的滚动容器，否则无法触发下拉刷新
+            LazyColumn(modifier = Modifier.fillMaxSize()) {
+                item {
+                    Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(min = 38.dp)
-                            .combinedClickable(
-                                onClick = { onItemClick(item) },
-                                onLongClick = { onItemLongClick(item) }
-                            )
-                            .padding(horizontal = 6.dp, vertical = 3.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                            .height(360.dp),
+                        contentAlignment = Alignment.Center
                     ) {
-                        Icon(
-                            imageVector = if (item.isDirectory) Icons.Default.Folder else Icons.AutoMirrored.Filled.InsertDriveFile,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                            tint = if (item.isDirectory) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = item.name,
-                                style = MaterialTheme.typography.bodyMedium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                        Text(emptyText, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(4.dp))
+                    }
+                }
+            }
+        } else {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(vertical = 2.dp)
+            ) {
+                items(items) { item ->
+                    val isSelectedForMenu = activeItemForMenu?.first == isLocalPane && activeItemForMenu.second.path == item.path
+
+                    Box(modifier = Modifier.fillMaxWidth()) {
+                        // MT管理器风格高密度行 (~38dp 高度)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 38.dp)
+                                .combinedClickable(
+                                    onClick = { onItemClick(item) },
+                                    onLongClick = { onItemLongClick(item) }
+                                )
+                                .padding(horizontal = 6.dp, vertical = 3.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = if (item.isDirectory) Icons.Default.Folder else Icons.AutoMirrored.Filled.InsertDriveFile,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                                tint = if (item.isDirectory) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
                             )
-                            if (!item.isDirectory) {
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = formatFileSize(item.size),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    text = item.name,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                if (!item.isDirectory) {
+                                    Text(
+                                        text = formatFileSize(item.size),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                         }
@@ -809,6 +888,7 @@ private fun FilePaneListView(
                     }
                 }
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                }
             }
         }
     }

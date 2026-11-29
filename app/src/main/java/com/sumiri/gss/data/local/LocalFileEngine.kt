@@ -7,7 +7,6 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.InputStream
 import java.security.MessageDigest
-import kotlin.math.abs
 
 /**
  * 本地文件处理与 MD5 增量计算引擎
@@ -15,21 +14,18 @@ import kotlin.math.abs
 object LocalFileEngine {
 
     /**
-     * 遍历本地文件夹并生成包含所有文件 MD5 的 Manifest 清单（带有时间戳/大小快速复用机制）
+     * 遍历本地文件夹并生成包含所有文件 MD5 的 Manifest 清单。
      * @param taskId 任务 ID
      * @param baseDir 本地游戏存档根目录 File
-     * @param cachedManifest 上一次已计算的 Manifest 缓存（可选）
      */
     suspend fun generateManifest(
         taskId: String,
-        baseDir: File,
-        cachedManifest: Manifest? = null
+        baseDir: File
     ): Manifest = withContext(Dispatchers.IO) {
-        val cachedMap = cachedManifest?.files?.associateBy { it.relativePath } ?: emptyMap()
         val fileEntries = mutableListOf<FileEntry>()
 
         if (baseDir.exists() && baseDir.isDirectory) {
-            traverseDirectory(baseDir, baseDir, cachedMap, fileEntries)
+            traverseDirectory(baseDir, baseDir, fileEntries)
         }
         Manifest(
             taskId = taskId,
@@ -61,25 +57,25 @@ object LocalFileEngine {
     private fun traverseDirectory(
         rootDir: File,
         currentDir: File,
-        cachedMap: Map<String, FileEntry>,
         result: MutableList<FileEntry>
     ) {
         val files = currentDir.listFiles() ?: return
         for (file in files) {
             if (file.isDirectory) {
-                traverseDirectory(rootDir, file, cachedMap, result)
+                traverseDirectory(rootDir, file, result)
             } else if (file.isFile) {
                 val relativePath = rootDir.toPath().relativize(file.toPath()).toString().replace('\\', '/')
                 val size = file.length()
                 val lastModified = file.lastModified()
 
-                // 时间戳与大小校验预判：如果与缓存完全匹配，跳过高昂的 MD5 文件流重算
-                val cachedFile = cachedMap[relativePath]
-                val md5 = if (cachedFile != null && cachedFile.size == size && abs(cachedFile.lastModified - lastModified) < 1000L) {
-                    cachedFile.md5
-                } else {
-                    calculateMd5(file)
-                }
+                // 直接计算 MD5。
+                //
+                // 注意：这里曾经有一个优化——「大小相同且时间戳相差 < 1 秒时复用缓存的 MD5」。
+                // 该优化对游戏存档是危险的：存档通常是“覆盖写、大小不变”，
+                // 例如每秒自动存档一次、只改动几个字节，此时大小相同、时间在 1 秒内，
+                // 会被误判为“没变化”而复用旧 MD5，导致改动永远同步不上去。
+                // 因此这里始终真实计算 MD5，正确性优先于性能。
+                val md5 = calculateMd5(file)
 
                 result.add(
                     FileEntry(
