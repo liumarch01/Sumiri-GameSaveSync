@@ -132,41 +132,104 @@ class WebdavStorageClient(private val gson: Gson = Gson()) : StorageClient {
     ): Result<Map<String, RemoteFileItem>> = withContext(Dispatchers.IO) {
         runCatching {
             val rootUrl = resolveUrl(server, rootPath)
-            val rootFullPath = cleanPath(urlPathOf(rootUrl))
-            val result = LinkedHashMap<String, RemoteFileItem>()
 
-            // 不用 depth=infinity（部分服务器不支持），改为逐层递归
-            val queue = ArrayDeque<String>()
-            queue.add(rootUrl)
-            val visited = mutableSetOf<String>()
+            // 优先用 Depth: infinity 一次性拉取整棵子树（只发 1 个请求）。
+            // 这是 WebDAV 场景下的关键性能优化：
+            // 逐层扫描时每个目录都要一次网络往返，访问境外/公网服务器时
+            // 每层 300~500ms，深目录会累积到数秒，表现为“同步特别慢”。
+            val viaInfinity = scanWithDepthInfinity(server, rootUrl, rootPath)
+            if (viaInfinity != null) {
+                return@runCatching viaInfinity
+            }
 
-            while (queue.isNotEmpty()) {
-                val currentUrl = queue.removeFirst()
-                if (!visited.add(currentUrl)) continue
+            // 服务器不支持 Depth: infinity 时，降级为原来的逐层递归，
+            // 行为与优化前完全一致，保证兼容性。
+            scanLayerByLayer(server, rootUrl, rootPath)
+        }.mapFailure { translateException(it) }
+    }
 
-                val entries = try {
-                    propfind(server, currentUrl, depth = "1")
-                } catch (_: Exception) {
-                    continue
-                }
-                val currentSelfPath = cleanPath(urlPathOf(currentUrl))
+    /**
+     * 尝试用 Depth: infinity 一次性扫描。
+     *
+     * @return 成功时返回扫描结果；服务器不支持（400/403/501 等）时返回 null，
+     *         由调用方降级为逐层扫描。
+     * @throws java.io.IOException 网络层错误（连接失败/超时）会直接抛出，
+     *         避免误判为“不支持 infinity”而多走一轮慢速降级。
+     */
+    private fun scanWithDepthInfinity(
+        server: RemoteServer,
+        rootUrl: String,
+        rootPath: String
+    ): Map<String, RemoteFileItem>? {
+        val entries = try {
+            propfind(server, rootUrl, depth = "infinity")
+        } catch (e: java.io.IOException) {
+            // 网络故障：直接向上抛，没必要降级再试
+            throw e
+        } catch (_: Exception) {
+            // 非 IO 异常多为服务器返回了错误码（不支持 infinity）→ 交给调用方降级
+            return null
+        }
+        // 只拿到自身一条说明服务器可能忽略了 infinity，结果不可信，降级处理
+        if (entries.size <= 1) return null
 
-                for (entry in entries) {
-                    val fullPath = cleanPath(entry.path)
-                    if (fullPath == currentSelfPath) continue
-                    val relative = fullPath.removePrefix(rootFullPath).trimStart('/')
-                    if (relative.isEmpty()) continue
+        val rootFullPath = cleanPath(urlPathOf(rootUrl))
+        val result = LinkedHashMap<String, RemoteFileItem>()
+        for (entry in entries) {
+            val fullPath = cleanPath(entry.path)
+            if (fullPath == rootFullPath) continue
+            val relative = fullPath.removePrefix(rootFullPath).trimStart('/')
+            if (relative.isEmpty()) continue
+            if (entry.isDirectory) continue
+            if (relative == MANIFEST_FILE_NAME) continue
+            result[relative] = entry.toRemoteFileItem("")
+        }
+        return result
+    }
 
-                    if (entry.isDirectory) {
-                        queue.add(entry.url ?: resolveUrl(server, relative))
-                    } else {
-                        if (relative == MANIFEST_FILE_NAME) continue
-                        result[relative] = entry.toRemoteFileItem("")
-                    }
+    /**
+     * 逐层递归扫描（兼容不支持 Depth: infinity 的服务器）。
+     *
+     * 每个目录一次 PROPFIND，网络往返次数 = 目录数。
+     */
+    private fun scanLayerByLayer(
+        server: RemoteServer,
+        rootUrl: String,
+        rootPath: String
+    ): Map<String, RemoteFileItem> {
+        val rootFullPath = cleanPath(urlPathOf(rootUrl))
+        val result = LinkedHashMap<String, RemoteFileItem>()
+
+        val queue = ArrayDeque<String>()
+        queue.add(rootUrl)
+        val visited = mutableSetOf<String>()
+
+        while (queue.isNotEmpty()) {
+            val currentUrl = queue.removeFirst()
+            if (!visited.add(currentUrl)) continue
+
+            val entries = try {
+                propfind(server, currentUrl, depth = "1")
+            } catch (_: Exception) {
+                continue
+            }
+            val currentSelfPath = cleanPath(urlPathOf(currentUrl))
+
+            for (entry in entries) {
+                val fullPath = cleanPath(entry.path)
+                if (fullPath == currentSelfPath) continue
+                val relative = fullPath.removePrefix(rootFullPath).trimStart('/')
+                if (relative.isEmpty()) continue
+
+                if (entry.isDirectory) {
+                    queue.add(entry.url ?: resolveUrl(server, relative))
+                } else {
+                    if (relative == MANIFEST_FILE_NAME) continue
+                    result[relative] = entry.toRemoteFileItem("")
                 }
             }
-            result
-        }.mapFailure { translateException(it) }
+        }
+        return result
     }
 
     override suspend fun createDirectory(

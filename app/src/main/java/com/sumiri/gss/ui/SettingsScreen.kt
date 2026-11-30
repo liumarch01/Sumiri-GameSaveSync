@@ -108,7 +108,7 @@ fun SettingsScreen(
     // 协程/挂起上下文不允许调用 stringResource（@Composable），
     // 也不应在协程内读取 LocalContext 的资源值（会触发 lint），所以在组合阶段取好。
     val msgTestingConnection = stringResource(R.string.settings_testing_connection)
-    val msgConnectionOk = stringResource(R.string.settings_connection_ok)
+    val msgConnectionOkFmt = stringResource(R.string.settings_connection_ok) // 连接成功！%1$s 存储服务响应正常。
     val msgConnectionFailedFmt = stringResource(R.string.settings_connection_failed)
     val msgCheckConfig = stringResource(R.string.settings_connection_check_config)
 
@@ -348,7 +348,8 @@ fun SettingsScreen(
                         )
                         val res = smbClient.testConnection(testServer, smbShareInput.trim())
                         if (res.isSuccess && res.getOrDefault(false)) {
-                            testStatusText = msgConnectionOk // 连接成功！SMB 存储服务响应正常。
+                            // 连接成功！%1$s 存储服务响应正常。
+                            testStatusText = msgConnectionOkFmt.format("SMB")
                             isTestError = false
                         } else {
                             val reason = res.exceptionOrNull()?.message ?: msgCheckConfig // 请检查服务器配置
@@ -365,7 +366,8 @@ fun SettingsScreen(
                         )
                         val res = webdavClient.testConnection(testServer, "")
                         if (res.isSuccess && res.getOrDefault(false)) {
-                            testStatusText = msgConnectionOk // 连接成功
+                            // 连接成功！%1$s 存储服务响应正常。
+                            testStatusText = msgConnectionOkFmt.format("WebDAV")
                             isTestError = false
                         } else {
                             val reason = res.exceptionOrNull()?.message ?: msgCheckConfig // 请检查服务器配置
@@ -834,10 +836,9 @@ fun GuideWebViewScreen(
 private data class WebdavPreset(val name: String, val url: String)
 
 private val WEBDAV_PRESETS = listOf(
-    WebdavPreset("坚果云 Nutstore", "https://dav.jianguoyun.com/dav/"),
-    WebdavPreset("Koofr", "https://app.koofr.net/dav/Koofr"),
-    WebdavPreset("InfiniCloud", "https://domi.teracloud.jp/dav/"),
-    WebdavPreset("Hubu.Cloud", "https://hubu.cloud/webdav")
+    WebdavPreset("坚果云(国内)", "dav.jianguoyun.com/dav/"),
+    WebdavPreset("Koofr(欧洲)", "app.koofr.net/dav/Koofr"),
+    WebdavPreset("InfiniCloud(日本)", "domi.teracloud.jp/dav/")
 )
 
 private fun updateAppLanguage(langCode: String) {

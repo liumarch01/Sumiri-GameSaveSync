@@ -294,6 +294,9 @@ fun FileManagerScreen(
                                 Text(stringResource(R.string.fm_back), style = MaterialTheme.typography.labelSmall) // 返回
                             }
                         }
+                        // 协议标签：让用户一眼看出右侧浏览的是 SMB 还是 WebDAV
+                        ProtocolBadge(protocol = server.protocol)
+                        Spacer(modifier = Modifier.width(4.dp))
                         Text(
                             text = stringResource(R.string.fm_remote_path_prefix) + currentRemotePath, // 远端路径: /
                             style = MaterialTheme.typography.bodySmall,

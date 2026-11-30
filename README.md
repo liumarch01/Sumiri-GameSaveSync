@@ -2,9 +2,19 @@
 ### 关于项目
 - 这是一个用与在安卓设备与其他安卓设备之间，或是在Windows/NAS中同步存档的APP
 - 项目采用类似与Steam云存档的同步方式，通过对比文件的时间戳、文件大小，哈希值等方式来实现对比上传/同步最新的存档文件
+<p align="left">
+  <img src="README/1.png" width="10%" />
+  <img src="README/2.png" width="10%" />
+  <img src="README/3.png" width="10%" />
+</p>
 
 ---
 
+### 现已支持
+- SMB协议
+- WebDav协议
+
+---
 ### 使用指南
 - 共享文件夹名称中如果使用的为整个硬盘（如D:\）那么就填写D$或是D
 - 如果是使用文件夹（如GameSave）那么就填写GameSave
@@ -14,12 +24,24 @@
 
 ---
 
+### 相关链接
+- **=====安卓最新版下载连接=====**
+- [🔥🔥🔥下载最新版APK🔥🔥🔥](https://github.com/liumarch01/Sumiri-GameSaveSync/releases)
+- **=====支持WebDav网盘分享=====**
+- [坚果云（免费少量空间与流量，位于中国速度较快）](https://www.jianguoyun.com/)
+- [Koofr（免费10G空间，位于欧洲）](https://koofr.eu/)
+- [InfiniCloud（免费20G空间，位于日本）](https://infini-cloud.net/)
+- **=====适配使用的项目=====**
+- [Kirikiroid2模拟器（Galgame模拟器）](https://github.com/zeas2/kirikiroid2)
+- [FoldCraftLauncher（Minecraft Java版模拟器）](https://github.com/FCL-Team/FoldCraftLauncher)
+
+---
+
 ### 努力开发中...
-- 对WebDAV进行支持（已完成相关设置，未加入底层代码）
 - 英文翻译（已完成1%）
 - 日语翻译（已完成1%）
 - 加入一些抽象小玩意~
 
 ---
 
-- 2026/11/29-22:41
+- 2026/11/30-23:22

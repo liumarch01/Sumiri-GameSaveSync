@@ -1,12 +1,14 @@
 package com.sumiri.gss.data.model
 
+import com.sumiri.gss.BuildConfig
+
 /**
  * 应用全局配置接口，所有版本信息和全局链接统一在此集中维护
- * 你可以在这里直接修改网址与版本号，全应用会自动读取
+ * 你可以在这里直接修改网址，版本号会自动从 app/build.gradle.kts 中的 versionName 读取
  */
 object AppConfig {
-    /** 当前应用版本名称（修改此处的数值可影响全局所有涉及版本号显示的页面） */
-    const val APP_VERSION = "0.0.4"
+    /** 当前应用版本名称（自动从 build.gradle.kts 的 versionName 读取） */
+    val APP_VERSION: String get() = BuildConfig.VERSION_NAME
 
     /** 本地使用指南 HTML 文件路径 */
     const val LOCAL_GUIDE_URL = "file:///android_asset/guide.html"

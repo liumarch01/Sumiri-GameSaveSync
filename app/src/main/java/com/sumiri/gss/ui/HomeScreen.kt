@@ -22,6 +22,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.sumiri.gss.R
 import com.sumiri.gss.data.local.LocalFileEngine
@@ -46,6 +47,37 @@ const val TASK_SYNC_ALL_ID = "SYNC_ALL"
 
 /** 自动检测结果状态，用于决定提示卡片上的图标 */
 private enum class AutoCheckState { NONE, ERROR, SYNCED, INFO }
+
+/**
+ * 协议标签（SMB / WebDAV）。
+ *
+ * 统一在这里定义，主页、任务列表、文件管理页共用，保证配色与排版一致。
+ */
+@Composable
+fun ProtocolBadge(protocol: ProtocolType?, modifier: Modifier = Modifier) {
+    val isWebdav = protocol == ProtocolType.WEBDAV
+    Surface(
+        color = if (isWebdav) {
+            MaterialTheme.colorScheme.tertiaryContainer
+        } else {
+            MaterialTheme.colorScheme.secondaryContainer
+        },
+        shape = MaterialTheme.shapes.extraSmall,
+        modifier = modifier
+    ) {
+        Text(
+            text = if (isWebdav) "WebDAV" else "SMB",
+            style = MaterialTheme.typography.labelSmall,
+            color = if (isWebdav) {
+                MaterialTheme.colorScheme.onTertiaryContainer
+            } else {
+                MaterialTheme.colorScheme.onSecondaryContainer
+            },
+            maxLines = 1,
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+        )
+    }
+}
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -336,10 +368,18 @@ fun HomeScreen(
                             style = MaterialTheme.typography.titleLarge
                         )
                     } else if (currentTask != null) {
-                        Text(
-                            text = stringResource(R.string.home_task_name_prefix) + currentTask.id, // 任务名称: 
-                            style = MaterialTheme.typography.titleLarge
-                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = stringResource(R.string.home_task_name_prefix) + currentTask.id, // 任务名称: 
+                                style = MaterialTheme.typography.titleLarge,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            // 协议标签：不开任务列表也能看出这个映射走的是哪套存储
+                            ProtocolBadge(protocol = currentTask.protocol)
+                        }
                         Text(
                             text = stringResource(R.string.home_task_local_prefix) + currentTask.localUri, // 本地目录: 
                             style = MaterialTheme.typography.bodySmall
@@ -602,24 +642,14 @@ fun HomeScreen(
                                         Row(verticalAlignment = Alignment.CenterVertically) {
                                             Text(
                                                 text = stringResource(R.string.home_task_rule_name_prefix) + task.id, // 规则名称: 
-                                                style = MaterialTheme.typography.titleSmall
+                                                style = MaterialTheme.typography.titleSmall,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f, fill = false)
                                             )
                                             Spacer(modifier = Modifier.width(8.dp))
                                             // 协议标签，方便区分 SMB / WebDAV 映射
-                                            Surface(
-                                                color = if (task.protocol == ProtocolType.WEBDAV) {
-                                                    MaterialTheme.colorScheme.tertiaryContainer
-                                                } else {
-                                                    MaterialTheme.colorScheme.secondaryContainer
-                                                },
-                                                shape = MaterialTheme.shapes.extraSmall
-                                            ) {
-                                                Text(
-                                                    text = if (task.protocol == ProtocolType.WEBDAV) "WebDAV" else "SMB",
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
-                                                )
-                                            }
+                                            ProtocolBadge(protocol = task.protocol)
                                         }
                                         Text(
                                             text = stringResource(R.string.home_task_local_prefix_short) + task.localUri, // 本地: 
