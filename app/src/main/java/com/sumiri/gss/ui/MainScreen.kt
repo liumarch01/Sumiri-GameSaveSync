@@ -7,6 +7,7 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Refresh
@@ -20,7 +21,9 @@ import androidx.appcompat.app.AppCompatDelegate
 import androidx.core.os.LocaleListCompat
 import com.sumiri.gss.R
 import com.sumiri.gss.data.local.PreferencesManager
+import com.sumiri.gss.data.model.ProtocolType
 import com.sumiri.gss.data.model.SyncTask
+import com.sumiri.gss.sync.SyncController
 import com.sumiri.gss.ui.theme.GameSSTheme
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -35,6 +38,9 @@ fun MainScreen(
     // 语言切换依赖 Activity 重建 + AppCompatDelegate.setApplicationLocales，
     // stringResource 会自动跟随新 Locale，无需手动创建本地化 Context
     var currentLanguage by remember { mutableStateOf(prefsManager.getAppLanguage()) }
+
+    // 用于映射改名时迁移 base 快照文件
+    val renameSyncController = remember { SyncController() }
 
     // 系统返回手势/按键拦截逻辑
     var selectedTab by remember { mutableIntStateOf(0) } // 0: 主页, 1: 文件管理, 2: 设置
@@ -55,10 +61,19 @@ fun MainScreen(
         else -> isSystemInDarkTheme()
     }
 
-    // 加载持久化服务器与共享名配置
-    val (loadedServer, loadedShare) = remember { prefsManager.loadServer() }
-    var currentServer by remember { mutableStateOf(loadedServer) }
-    var shareName by remember { mutableStateOf(loadedShare) }
+    // 文件管理页直接跟随「设置里选择的协议」，不单独提供切换入口。
+    // settingsProtocolVersion 用于在设置页切换协议后触发重新读取。
+    var settingsProtocolVersion by remember { mutableIntStateOf(0) }
+    val browsingProtocol = remember(settingsProtocolVersion) {
+        if (prefsManager.getProtocol() == "WEBDAV") ProtocolType.WEBDAV else ProtocolType.SMB
+    }
+
+    // 按 browsingProtocol 加载对应的服务器配置，SMB 与 WebDAV 各自独立
+    val (loadedServer, loadedShare) = remember(browsingProtocol) {
+        prefsManager.loadServerFor(browsingProtocol)
+    }
+    var currentServer by remember(browsingProtocol) { mutableStateOf(loadedServer) }
+    var shareName by remember(browsingProtocol) { mutableStateOf(loadedShare) }
 
     // 加载隐藏文件显示设置
     var showHiddenFiles by remember { mutableStateOf(prefsManager.getShowHiddenFiles()) }
@@ -138,8 +153,6 @@ fun MainScreen(
         ) { innerPadding ->
             when (selectedTab) {
                 0 -> HomeScreen(
-                    server = currentServer,
-                    shareName = shareName,
                     taskList = taskList,
                     activeTaskId = activeTaskId,
                     onActiveTaskSelected = { newTaskId ->
@@ -147,36 +160,55 @@ fun MainScreen(
                         prefsManager.saveActiveTaskId(newTaskId)
                     },
                     onTaskDeleted = { taskToDelete ->
-                        val updated = taskList.filter { it.id != taskToDelete.id }
+                        // 只删掉「协议 + 任务名」都匹配的那一项
+                        val updated = taskList.filter {
+                            !(it.id == taskToDelete.id && it.protocol == taskToDelete.protocol)
+                        }
                         taskList = updated
                         prefsManager.saveTaskList(updated)
-                        if (activeTaskId == taskToDelete.id) {
-                            val nextId = updated.firstOrNull()?.id ?: ""
+                        if (activeTaskId == taskUniqueKey(taskToDelete)) {
+                            val nextId = updated.firstOrNull()?.let { taskUniqueKey(it) } ?: ""
                             activeTaskId = nextId
                             prefsManager.saveActiveTaskId(nextId)
                         }
                     },
                     onTaskRenamed = { targetTask, newTaskId ->
+                        // 改名要连带迁移 base 快照文件，否则新名字找不到旧基准，
+                        // 会被误判为「基准丢失」并弹出以哪边为准的询问。
+                        renameSyncController.renameBaseManifest(
+                            context = baseContext,
+                            oldTaskId = targetTask.id,
+                            newTaskId = newTaskId,
+                            protocol = targetTask.protocol
+                        )
                         val updated = taskList.map {
-                            if (it.id == targetTask.id) it.copy(id = newTaskId, displayName = newTaskId) else it
+                            if (it.id == targetTask.id && it.protocol == targetTask.protocol) {
+                                it.copy(id = newTaskId, displayName = newTaskId)
+                            } else {
+                                it
+                            }
                         }
                         taskList = updated
                         prefsManager.saveTaskList(updated)
-                        if (activeTaskId == targetTask.id) {
-                            activeTaskId = newTaskId
-                            prefsManager.saveActiveTaskId(newTaskId)
+                        if (activeTaskId == taskUniqueKey(targetTask)) {
+                            val newKey = taskUniqueKey(targetTask.copy(id = newTaskId))
+                            activeTaskId = newKey
+                            prefsManager.saveActiveTaskId(newKey)
                         }
                     },
                     modifier = Modifier.padding(innerPadding)
                 )
                 1 -> {
-                    val activeTask = taskList.find { it.id == activeTaskId } ?: taskList.firstOrNull() ?: SyncTask(
-                        id = "new-task",
-                        displayName = "new-task", // 仅占位，创建映射后会被用户输入的实际任务名替换
-                        localUri = defaultLocalPath,
-                        serverId = currentServer.id,
-                        remotePath = "GameSS"
-                    )
+                    val activeTask = taskList.find { taskUniqueKey(it) == activeTaskId }
+                        ?: taskList.firstOrNull()
+                        ?: SyncTask(
+                            id = "new-task",
+                            displayName = "new-task", // 仅占位，创建映射后会被用户输入的实际任务名替换
+                            localUri = defaultLocalPath,
+                            serverId = currentServer.id,
+                            remotePath = "GameSS",
+                            protocol = browsingProtocol
+                        )
                     FileManagerScreen(
                         server = currentServer,
                         shareName = shareName,
@@ -190,11 +222,14 @@ fun MainScreen(
                         currentRemotePath = fmCurrentRemotePath,
                         onRemotePathChange = { fmCurrentRemotePath = it },
                         onTaskCreated = { newTask ->
-                            val updated = taskList.filter { it.id != newTask.id } + newTask
+                            // 唯一键是「协议 + 任务名」：允许同名任务分别属于 SMB 与 WebDAV
+                            val updated = taskList.filter {
+                                !(it.id == newTask.id && it.protocol == newTask.protocol)
+                            } + newTask
                             taskList = updated
-                            activeTaskId = newTask.id
+                            activeTaskId = taskUniqueKey(newTask)
                             prefsManager.saveTaskList(updated)
-                            prefsManager.saveActiveTaskId(newTask.id)
+                            prefsManager.saveActiveTaskId(activeTaskId)
                             showCreateTaskDialogInTab1 = false
                             selectedTab = 0
                         },
@@ -236,6 +271,12 @@ fun MainScreen(
                         }
                         AppCompatDelegate.setApplicationLocales(localeList)
                     },
+                    onProtocolChanged = {
+                        // 设置里切换协议后，文件管理页需要跟着换到对应协议的存储
+                        settingsProtocolVersion++
+                        // 两个协议的目录结构不互通，重置远端浏览路径
+                        fmCurrentRemotePath = ""
+                    },
                     modifier = Modifier.padding(innerPadding)
                 )
             }
@@ -272,4 +313,15 @@ fun MainScreen(
             }
         )
     }
+}
+
+/**
+ * 映射任务的全局唯一键：「协议:任务名」。
+ *
+ * 允许同一任务名同时存在于 SMB 与 WebDAV 两套存储中，两者互不覆盖。
+ */
+fun taskUniqueKey(task: SyncTask): String {
+    @Suppress("USELESS_ELVIS")
+    val proto = (task.protocol ?: ProtocolType.SMB).name
+    return "$proto:${task.id}"
 }

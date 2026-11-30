@@ -69,20 +69,88 @@ class PreferencesManager(context: Context) {
     }
 
     fun saveServer(server: RemoteServer, shareName: String) {
-        saveSmbConfig(server.baseUrl, shareName, server.username, server.password)
+        // 按协议分别保存，避免在 WebDAV 模式下把 URL 写进 SMB 的 IP 槽位
+        when (server.protocol) {
+            ProtocolType.WEBDAV -> {
+                saveWebdavConfig(server.baseUrl, server.username, server.password)
+                saveProtocol("WEBDAV")
+            }
+            ProtocolType.SMB -> {
+                saveSmbConfig(server.baseUrl, shareName, server.username, server.password)
+                saveProtocol("SMB")
+            }
+        }
     }
 
     fun loadServer(): Pair<RemoteServer, String> {
-        val smb = loadSmbConfig()
-        val server = RemoteServer(
-            id = "default_server",
-            name = "Windows PC Share",
-            protocol = ProtocolType.SMB,
-            baseUrl = smb.ip,
-            username = smb.user,
-            password = smb.pass
-        )
-        return Pair(server, smb.shareName)
+        // 根据当前选择的协议返回对应的服务器配置。
+        // 之前这里固定返回 SMB，导致即使在设置页切到 WebDAV，同步仍然走 SMB。
+        return when (getProtocol()) {
+            "WEBDAV" -> {
+                val dav = loadWebdavConfig()
+                val server = RemoteServer(
+                    id = "default_server",
+                    name = "WebDAV",
+                    protocol = ProtocolType.WEBDAV,
+                    baseUrl = dav.url,
+                    username = dav.user,
+                    password = dav.pass
+                )
+                Pair(server, "")
+            }
+            else -> {
+                val smb = loadSmbConfig()
+                val server = RemoteServer(
+                    id = "default_server",
+                    name = "Windows PC Share",
+                    protocol = ProtocolType.SMB,
+                    baseUrl = smb.ip,
+                    username = smb.user,
+                    password = smb.pass
+                )
+                Pair(server, smb.shareName)
+            }
+        }
+    }
+
+    /**
+     * 按指定协议获取服务器配置，返回 (服务器, 共享名)。
+     *
+     * 与 [loadServer] 的区别：不依赖全局「当前协议」，而是由调用方指定，
+     * 从而支持同时存在 SMB 映射与 WebDAV 映射。
+     */
+    fun loadServerFor(protocol: ProtocolType?): Pair<RemoteServer, String> {
+        // protocol 可能为 null（旧数据 / Gson 反序列化），统一兜底为 SMB
+        return when (protocol) {
+            ProtocolType.WEBDAV -> {
+                val dav = loadWebdavConfig()
+                Pair(
+                    RemoteServer(
+                        id = "webdav_server",
+                        name = "WebDAV",
+                        protocol = ProtocolType.WEBDAV,
+                        baseUrl = dav.url,
+                        username = dav.user,
+                        password = dav.pass
+                    ),
+                    ""
+                )
+            }
+            ProtocolType.SMB, null -> {
+                val smb = loadSmbConfig()
+                Pair(
+                    RemoteServer(
+                        id = "smb_server",
+                        name = "Windows PC Share",
+                        protocol = ProtocolType.SMB,
+                        baseUrl = smb.ip,
+                        username = smb.user,
+                        password = smb.pass
+                    ),
+                    smb.shareName
+                )
+            }
+        }
     }
 
     fun saveTaskList(taskList: List<SyncTask>) {
@@ -96,7 +164,18 @@ class PreferencesManager(context: Context) {
             return emptyList()
         }
         val type = object : TypeToken<List<SyncTask>>() {}.type
-        return gson.fromJson(json, type) ?: emptyList()
+        val parsed: List<SyncTask?>? = gson.fromJson(json, type)
+        // 关键：Gson 反序列化会绕过 Kotlin 构造函数的默认值。
+        // 旧版本保存的映射没有 protocol 字段，反序列化后该字段为 null，
+        // 尽管声明成了非空类型 ProtocolType，运行时仍可能是 null，
+        // 一旦参与比较/解构就会 NullPointerException（表现为启动即闪退）。
+        // 这里显式补齐为 SMB，兼容升级前的数据。
+        return parsed.orEmpty()
+            .filterNotNull()
+            .map { task ->
+                @Suppress("USELESS_ELVIS")
+                if (task.protocol == null) task.copy(protocol = ProtocolType.SMB) else task
+            }
     }
 
     fun saveActiveTaskId(taskId: String) {

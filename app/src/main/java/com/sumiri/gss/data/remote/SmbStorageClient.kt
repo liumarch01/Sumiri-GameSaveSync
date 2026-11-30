@@ -21,7 +21,7 @@ import java.io.OutputStream
 /**
  * Windows 共享文件夹 (SMB 2/3) 客户端（带 D$ 与 Administrator 自动兜底）（兜底删了~）
  */
-class SmbStorageClient(private val gson: Gson = Gson()) {
+class SmbStorageClient(private val gson: Gson = Gson()) : StorageClient {
 
     companion object {
         /** 远端清单文件名 */
@@ -34,7 +34,7 @@ class SmbStorageClient(private val gson: Gson = Gson()) {
     /**
      * 测试 Windows 共享文件夹连接是否成功
      */
-    suspend fun testConnection(server: RemoteServer, shareName: String): Result<Boolean> = withContext(Dispatchers.IO) {
+    override suspend fun testConnection(server: RemoteServer, shareName: String): Result<Boolean> = withContext(Dispatchers.IO) {
         runCatching {
             executeOnShare(server, shareName) { share ->
                 share.isConnected
@@ -45,10 +45,10 @@ class SmbStorageClient(private val gson: Gson = Gson()) {
     /**
      * 列出 SMB 远端指定目录下的文件与文件夹
      */
-    suspend fun listRemoteFiles(
+    override suspend fun listRemoteFiles(
         server: RemoteServer,
         shareName: String,
-        folderPath: String = ""
+        folderPath: String
     ): Result<List<RemoteFileItem>> = withContext(Dispatchers.IO) {
         runCatching {
             val cleanPath = normalizePath(folderPath)
@@ -80,10 +80,10 @@ class SmbStorageClient(private val gson: Gson = Gson()) {
      * @param rootPath 要扫描的根目录（相对共享名），空串表示共享根目录
      * @return 相对路径 -> RemoteFileItem 的映射；路径统一使用 '/' 分隔
      */
-    suspend fun scanRemoteTree(
+    override suspend fun scanRemoteTree(
         server: RemoteServer,
         shareName: String,
-        rootPath: String = ""
+        rootPath: String
     ): Result<Map<String, RemoteFileItem>> = withContext(Dispatchers.IO) {
         runCatching {
             val cleanRoot = normalizePath(rootPath)
@@ -142,7 +142,7 @@ class SmbStorageClient(private val gson: Gson = Gson()) {
     /**
      * 在 SMB 远端创建新文件夹
      */
-    suspend fun createDirectory(
+    override suspend fun createDirectory(
         server: RemoteServer,
         shareName: String,
         folderPath: String
@@ -159,7 +159,7 @@ class SmbStorageClient(private val gson: Gson = Gson()) {
     /**
      * 重命名 SMB 远端文件或文件夹
      */
-    suspend fun renameItem(
+    override suspend fun renameItem(
         server: RemoteServer,
         shareName: String,
         oldPath: String,
@@ -203,7 +203,7 @@ class SmbStorageClient(private val gson: Gson = Gson()) {
     /**
      * 删除 SMB 远端文件或文件夹
      */
-    suspend fun deleteItem(
+    override suspend fun deleteItem(
         server: RemoteServer,
         shareName: String,
         itemPath: String,
@@ -229,7 +229,7 @@ class SmbStorageClient(private val gson: Gson = Gson()) {
     /**
      * 从 SMB 远端读取 Manifest 清单文件
      */
-    suspend fun readManifest(
+    override suspend fun readManifest(
         server: RemoteServer,
         shareName: String,
         remoteTaskFolder: String
@@ -249,7 +249,7 @@ class SmbStorageClient(private val gson: Gson = Gson()) {
      * 已打开/刚写入的文件做 rename 会返回 ACCESS_DENIED，导致“实际已成功却报错”。
      * 为保证稳定性，这里直接覆盖写入正式文件。
      */
-    suspend fun writeManifest(
+    override suspend fun writeManifest(
         server: RemoteServer,
         shareName: String,
         remoteTaskFolder: String,
@@ -284,7 +284,7 @@ class SmbStorageClient(private val gson: Gson = Gson()) {
     /**
      * 上传单个文件流到 SMB 远端
      */
-    suspend fun uploadFile(
+    override suspend fun uploadFile(
         server: RemoteServer,
         shareName: String,
         remoteFilePath: String,
@@ -308,7 +308,7 @@ class SmbStorageClient(private val gson: Gson = Gson()) {
     /**
      * 从 SMB 远端下载单个文件到输出流
      */
-    suspend fun downloadFile(
+    override suspend fun downloadFile(
         server: RemoteServer,
         shareName: String,
         remoteFilePath: String,
@@ -354,11 +354,6 @@ class SmbStorageClient(private val gson: Gson = Gson()) {
             else -> "SMB 连接异常: $msg"
         }
         return Exception(friendlyMsg, e)
-    }
-
-    private inline fun <T> Result<T>.mapFailure(transform: (Throwable) -> Throwable): Result<T> {
-        val exception = exceptionOrNull() ?: return this
-        return Result.failure(transform(exception))
     }
 
     private fun readFileToString(server: RemoteServer, rawShareName: String, remoteFilePath: String): String? {

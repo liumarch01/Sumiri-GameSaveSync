@@ -11,6 +11,9 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -19,6 +22,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
@@ -28,8 +32,10 @@ import androidx.core.os.LocaleListCompat
 import com.sumiri.gss.R
 import com.sumiri.gss.data.local.PreferencesManager
 import com.sumiri.gss.data.model.AppConfig
+import com.sumiri.gss.data.model.ProtocolType
 import com.sumiri.gss.data.model.RemoteServer
 import com.sumiri.gss.data.remote.SmbStorageClient
+import com.sumiri.gss.data.remote.WebdavStorageClient
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -45,7 +51,9 @@ fun SettingsScreen(
     onShowHiddenFilesChanged: (Boolean) -> Unit,
     onThemeModeChanged: (String) -> Unit,
     modifier: Modifier = Modifier,
-    onLanguageChanged: (String) -> Unit = {}
+    onLanguageChanged: (String) -> Unit = {},
+    /** 协议切换回调，用于让文件管理页跟随设置同步切换 */
+    onProtocolChanged: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
@@ -88,6 +96,13 @@ fun SettingsScreen(
     var updateResultStatus by remember { mutableStateOf<UpdateStatus?>(null) }
 
     val smbClient = remember { SmbStorageClient() }
+    val webdavClient = remember { WebdavStorageClient() }
+
+    // 密码明文显示开关（SMB / WebDAV 各自独立）
+    var showSmbPassword by remember { mutableStateOf(false) }
+    // WebDAV 预设地址下拉菜单的展开状态
+    var showWebdavPresets by remember { mutableStateOf(false) }
+    var showWebdavPassword by remember { mutableStateOf(false) }
 
     // 在 Composable 作用域内提前解析字符串资源。
     // 协程/挂起上下文不允许调用 stringResource（@Composable），
@@ -96,7 +111,6 @@ fun SettingsScreen(
     val msgConnectionOk = stringResource(R.string.settings_connection_ok)
     val msgConnectionFailedFmt = stringResource(R.string.settings_connection_failed)
     val msgCheckConfig = stringResource(R.string.settings_connection_check_config)
-    val msgWebdavNotImplemented = stringResource(R.string.settings_webdav_not_implemented)
 
     Column(
         modifier = modifier
@@ -177,8 +191,18 @@ fun SettingsScreen(
                 },
                 label = { Text(stringResource(R.string.settings_smb_pass_label)) }, // 账户密码
                 placeholder = { Text(stringResource(R.string.settings_smb_pass_placeholder)) }, // 无密码留空
-                visualTransformation = PasswordVisualTransformation(),
+                visualTransformation = if (showSmbPassword) VisualTransformation.None else PasswordVisualTransformation(),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                trailingIcon = {
+                    IconButton(onClick = { showSmbPassword = !showSmbPassword }) {
+                        Icon(
+                            imageVector = if (showSmbPassword) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                            contentDescription = stringResource(
+                                if (showSmbPassword) R.string.password_hide else R.string.password_show
+                            )
+                        )
+                    }
+                },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
@@ -189,9 +213,66 @@ fun SettingsScreen(
                 onValueChange = { newUrl ->
                     webdavUrlInput = newUrl
                     prefsManager.saveWebdavConfig(newUrl, webdavUsernameInput, webdavPasswordInput)
+                    onServerChanged(
+                        RemoteServer(
+                            id = "default_server",
+                            name = "WebDAV",
+                            protocol = ProtocolType.WEBDAV,
+                            baseUrl = newUrl.trim(),
+                            username = webdavUsernameInput.trim(),
+                            password = webdavPasswordInput
+                        ),
+                        ""
+                    )
                 },
                 label = { Text(stringResource(R.string.settings_webdav_url_label)) }, // WebDAV 服务器 URL
                 placeholder = { Text(stringResource(R.string.settings_webdav_url_placeholder)) }, // 例如: https://dav.jianguoyun.com/dav/
+                trailingIcon = {
+                    // 预设地址：点击弹出常用 WebDAV 服务，选中后自动填入并可继续修改
+                    Box {
+                        IconButton(onClick = { showWebdavPresets = !showWebdavPresets }) {
+                            Icon(
+                                imageVector = Icons.Default.ArrowDropDown,
+                                contentDescription = stringResource(R.string.webdav_presets)
+                            )
+                        }
+                        DropdownMenu(
+                            expanded = showWebdavPresets,
+                            onDismissRequest = { showWebdavPresets = false }
+                        ) {
+                            WEBDAV_PRESETS.forEach { preset ->
+                                DropdownMenuItem(
+                                    text = {
+                                        Column {
+                                            Text(preset.name, style = MaterialTheme.typography.bodyMedium)
+                                            Text(
+                                                preset.url,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    },
+                                    onClick = {
+                                        webdavUrlInput = preset.url
+                                        prefsManager.saveWebdavConfig(preset.url, webdavUsernameInput, webdavPasswordInput)
+                                        onServerChanged(
+                                            RemoteServer(
+                                                id = "default_server",
+                                                name = "WebDAV",
+                                                protocol = ProtocolType.WEBDAV,
+                                                baseUrl = preset.url,
+                                                username = webdavUsernameInput.trim(),
+                                                password = webdavPasswordInput
+                                            ),
+                                            ""
+                                        )
+                                        showWebdavPresets = false
+                                    }
+                                )
+                            }
+                        }
+                    }
+                },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
@@ -201,6 +282,17 @@ fun SettingsScreen(
                 onValueChange = { newUser ->
                     webdavUsernameInput = newUser
                     prefsManager.saveWebdavConfig(webdavUrlInput, newUser, webdavPasswordInput)
+                    onServerChanged(
+                        RemoteServer(
+                            id = "default_server",
+                            name = "WebDAV",
+                            protocol = ProtocolType.WEBDAV,
+                            baseUrl = webdavUrlInput.trim(),
+                            username = newUser.trim(),
+                            password = webdavPasswordInput
+                        ),
+                        ""
+                    )
                 },
                 label = { Text(stringResource(R.string.settings_webdav_user_label)) }, // WebDAV 账号
                 placeholder = { Text(stringResource(R.string.settings_webdav_user_placeholder)) }, // 例如: user@example.com
@@ -213,10 +305,31 @@ fun SettingsScreen(
                 onValueChange = { newPass ->
                     webdavPasswordInput = newPass
                     prefsManager.saveWebdavConfig(webdavUrlInput, webdavUsernameInput, newPass)
+                    onServerChanged(
+                        RemoteServer(
+                            id = "default_server",
+                            name = "WebDAV",
+                            protocol = ProtocolType.WEBDAV,
+                            baseUrl = webdavUrlInput.trim(),
+                            username = webdavUsernameInput.trim(),
+                            password = newPass
+                        ),
+                        ""
+                    )
                 },
                 label = { Text(stringResource(R.string.settings_webdav_pass_label)) }, // WebDAV 密码/应用独立密码
-                visualTransformation = PasswordVisualTransformation(),
+                visualTransformation = if (showWebdavPassword) VisualTransformation.None else PasswordVisualTransformation(),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                trailingIcon = {
+                    IconButton(onClick = { showWebdavPassword = !showWebdavPassword }) {
+                        Icon(
+                            imageVector = if (showWebdavPassword) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                            contentDescription = stringResource(
+                                if (showWebdavPassword) R.string.password_hide else R.string.password_show
+                            )
+                        )
+                    }
+                },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
@@ -243,8 +356,22 @@ fun SettingsScreen(
                             isTestError = true
                         }
                     } else {
-                        testStatusText = msgWebdavNotImplemented // WebDAV 暂未实装网络传输框架
-                        isTestError = false
+                        // WebDAV 测试：用当前的 URL / 账号 / 密码实时测试
+                        val testServer = server.copy(
+                            protocol = ProtocolType.WEBDAV,
+                            baseUrl = webdavUrlInput.trim(),
+                            username = webdavUsernameInput.trim(),
+                            password = webdavPasswordInput
+                        )
+                        val res = webdavClient.testConnection(testServer, "")
+                        if (res.isSuccess && res.getOrDefault(false)) {
+                            testStatusText = msgConnectionOk // 连接成功
+                            isTestError = false
+                        } else {
+                            val reason = res.exceptionOrNull()?.message ?: msgCheckConfig // 请检查服务器配置
+                            testStatusText = msgConnectionFailedFmt.format(reason) // 连接失败: %1$s
+                            isTestError = true
+                        }
                     }
                     isTesting = false
                 }
@@ -339,6 +466,18 @@ fun SettingsScreen(
                             .clickable {
                                 selectedProtocol = "SMB"
                                 prefsManager.saveProtocol("SMB")
+                                onProtocolChanged("SMB")
+                                onServerChanged(
+                                    RemoteServer(
+                                        id = "default_server",
+                                        name = "Windows PC Share",
+                                        protocol = ProtocolType.SMB,
+                                        baseUrl = smbIpInput.trim(),
+                                        username = smbUsernameInput.trim(),
+                                        password = smbPasswordInput
+                                    ),
+                                    smbShareInput.trim()
+                                )
                                 showProtocolDialog = false
                             }
                             .padding(vertical = 12.dp),
@@ -354,6 +493,18 @@ fun SettingsScreen(
                             .clickable {
                                 selectedProtocol = "WEBDAV"
                                 prefsManager.saveProtocol("WEBDAV")
+                                onProtocolChanged("WEBDAV")
+                                onServerChanged(
+                                    RemoteServer(
+                                        id = "default_server",
+                                        name = "WebDAV",
+                                        protocol = ProtocolType.WEBDAV,
+                                        baseUrl = webdavUrlInput.trim(),
+                                        username = webdavUsernameInput.trim(),
+                                        password = webdavPasswordInput
+                                    ),
+                                    ""
+                                )
                                 showProtocolDialog = false
                             }
                             .padding(vertical = 12.dp),
@@ -673,6 +824,21 @@ fun GuideWebViewScreen(
         }
     }
 }
+
+/**
+ * WebDAV 常用服务预设地址。
+ *
+ * 只是「填入模板」的快捷方式，选中后仍可自由编辑，
+ * 不会限制用户使用任何其他 WebDAV 服务。
+ */
+private data class WebdavPreset(val name: String, val url: String)
+
+private val WEBDAV_PRESETS = listOf(
+    WebdavPreset("坚果云 Nutstore", "https://dav.jianguoyun.com/dav/"),
+    WebdavPreset("Koofr", "https://app.koofr.net/dav/Koofr"),
+    WebdavPreset("InfiniCloud", "https://domi.teracloud.jp/dav/"),
+    WebdavPreset("Hubu.Cloud", "https://hubu.cloud/webdav")
+)
 
 private fun updateAppLanguage(langCode: String) {
     val localeList = when (langCode) {

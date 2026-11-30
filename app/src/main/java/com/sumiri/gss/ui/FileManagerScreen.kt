@@ -42,10 +42,11 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
 import com.sumiri.gss.R
+import com.sumiri.gss.data.model.ProtocolType
 import com.sumiri.gss.data.model.RemoteFileItem
 import com.sumiri.gss.data.model.RemoteServer
 import com.sumiri.gss.data.model.SyncTask
-import com.sumiri.gss.data.remote.SmbStorageClient
+import com.sumiri.gss.data.remote.StorageClientFactory
 import com.sumiri.gss.util.FileOpener
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -172,8 +173,8 @@ fun FileManagerScreen(
         }
     }
 
-    // 远端 SMB 文件列表状态
-    val smbClient = remember { SmbStorageClient() }
+    // 远端文件列表状态（客户端按协议动态选择：SMB / WebDAV）
+    val storageClient = remember(server) { StorageClientFactory.create(server) }
     var remoteFiles by remember { mutableStateOf<List<RemoteFileItem>>(emptyList()) }
     var isRemoteLoading by remember { mutableStateOf(false) }
     var remoteError by remember { mutableStateOf<String?>(null) }
@@ -187,7 +188,7 @@ fun FileManagerScreen(
         if (server.baseUrl.isNotBlank()) {
             isRemoteLoading = true
             remoteError = null
-            val res = smbClient.listRemoteFiles(server, shareName, currentRemotePath)
+            val res = storageClient.listRemoteFiles(server, shareName, currentRemotePath)
             res.onSuccess { list ->
                 remoteFiles = list
                     .filter { item -> showHiddenFiles || !isHiddenFile(item.name) }
@@ -403,7 +404,7 @@ fun FileManagerScreen(
                                 val file = File(item.path)
                                 if (file.isFile) {
                                     file.inputStream().use { input ->
-                                        smbClient.uploadFile(server, shareName, targetRemotePath, input)
+                                        storageClient.uploadFile(server, shareName, targetRemotePath, input)
                                     }
                                 }
                                 showFastToast(msgCopiedToRemoteFmt.format(item.name)) // 已成功复制到远端: %1$s
@@ -511,7 +512,7 @@ fun FileManagerScreen(
                                     isRemoteRefreshing = true
                                     coroutineScope.launch {
                                         remoteError = null
-                                        val res = smbClient.listRemoteFiles(server, shareName, currentRemotePath)
+                                        val res = storageClient.listRemoteFiles(server, shareName, currentRemotePath)
                                         res.onSuccess { list ->
                                             remoteFiles = list
                                                 .filter { item -> showHiddenFiles || !isHiddenFile(item.name) }
@@ -570,7 +571,7 @@ fun FileManagerScreen(
                                         showFastToast(msgCopiedToLocalFmt.format(item.name)) // 正在复制到本地: %1$s...
                                         val targetLocalFile = File(currentLocalDir, item.name)
                                         targetLocalFile.outputStream().use { output ->
-                                            smbClient.downloadFile(server, shareName, item.path, output)
+                                            storageClient.downloadFile(server, shareName, item.path, output)
                                         }
                                         showFastToast(msgCopyToLocalDoneFmt.format(item.name)) // 已成功复制到本地: %1$s
                                         refreshCounter++
@@ -584,7 +585,7 @@ fun FileManagerScreen(
                                     coroutineScope.launch {
                                         // 重新拉取当前远端目录，保留当前路径
                                         remoteError = null
-                                        val res = smbClient.listRemoteFiles(server, shareName, currentRemotePath)
+                                        val res = storageClient.listRemoteFiles(server, shareName, currentRemotePath)
                                         res.onSuccess { list ->
                                             remoteFiles = list
                                                 .filter { item -> showHiddenFiles || !isHiddenFile(item.name) }
@@ -625,7 +626,7 @@ fun FileManagerScreen(
                         File(currentLocalDir, folderName).mkdirs()
                     } else {
                         val remoteFolderPath = if (currentRemotePath.isEmpty()) folderName else "$currentRemotePath/$folderName"
-                        smbClient.createDirectory(server, shareName, remoteFolderPath)
+                        storageClient.createDirectory(server, shareName, remoteFolderPath)
                     }
                     refreshCounter++
                 }
@@ -639,6 +640,7 @@ fun FileManagerScreen(
             currentLocalPath = currentLocalDir.absolutePath,
             currentRemotePath = currentRemotePath.ifBlank { "GameSS" },
             defaultTask = currentTask,
+            protocol = server.protocol,
             onDismiss = onDismissCreateTaskDialog,
             onConfirm = { newTask ->
                 onTaskCreated(newTask)
@@ -677,7 +679,7 @@ fun FileManagerScreen(
                                     val newFile = File(oldFile.parentFile, newName)
                                     oldFile.renameTo(newFile)
                                 } else {
-                                    smbClient.renameItem(server, shareName, targetItem.path, newName, targetItem.isDirectory)
+                                    storageClient.renameItem(server, shareName, targetItem.path, newName, targetItem.isDirectory)
                                 }
                                 refreshCounter++
                                 showRenameDialog = false
@@ -719,7 +721,7 @@ fun FileManagerScreen(
                             if (isLocal) {
                                 File(targetItem.path).deleteRecursively()
                             } else {
-                                smbClient.deleteItem(server, shareName, targetItem.path, targetItem.isDirectory)
+                                storageClient.deleteItem(server, shareName, targetItem.path, targetItem.isDirectory)
                             }
                             refreshCounter++
                         }
@@ -938,6 +940,7 @@ private fun CreateTaskDialog(
     currentLocalPath: String,
     currentRemotePath: String,
     defaultTask: SyncTask,
+    protocol: ProtocolType,
     onDismiss: () -> Unit,
     onConfirm: (SyncTask) -> Unit
 ) {
@@ -994,7 +997,8 @@ private fun CreateTaskDialog(
                                 displayName = taskId,
                                 localUri = currentLocalPath,
                                 serverId = defaultTask.serverId,
-                                remotePath = currentRemotePath
+                                remotePath = currentRemotePath,
+                                protocol = protocol
                             )
                         )
                     }

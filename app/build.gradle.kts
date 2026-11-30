@@ -12,8 +12,8 @@ android {
         applicationId = "com.sumiri.gss"
         minSdk = 26
         targetSdk = 35
-        versionCode = 20261129
-        versionName = "0.0.4"
+        versionCode = 20261130
+        versionName = "0.0.5"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -37,6 +37,23 @@ android {
         sourceCompatibility = JavaVersion.VERSION_11
         targetCompatibility = JavaVersion.VERSION_11
     }
+    packaging {
+        resources {
+            excludes += setOf(
+                "META-INF/DEPENDENCIES",
+                "META-INF/LICENSE",
+                "META-INF/LICENSE.txt",
+                "META-INF/LICENSE.md",
+                "META-INF/license.txt",
+                "META-INF/NOTICE",
+                "META-INF/NOTICE.txt",
+                "META-INF/NOTICE.md",
+                "META-INF/notice.txt",
+                "META-INF/ASL2.0",
+                "META-INF/INDEX.LIST"
+            )
+        }
+    }
     buildFeatures {
         compose = true
     }
@@ -56,6 +73,7 @@ dependencies {
     implementation("androidx.appcompat:appcompat:1.7.0")
     implementation(libs.smbj)
     implementation(libs.gson)
+    implementation(libs.okhttp)
     testImplementation(libs.junit)
     androidTestImplementation(platform(libs.androidx.compose.bom))
     androidTestImplementation(libs.androidx.compose.ui.test.junit4)

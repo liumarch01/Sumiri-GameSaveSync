@@ -25,10 +25,12 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.sumiri.gss.R
 import com.sumiri.gss.data.local.LocalFileEngine
+import com.sumiri.gss.data.local.PreferencesManager
 import com.sumiri.gss.data.model.FileEntry
+import com.sumiri.gss.data.model.ProtocolType
 import com.sumiri.gss.data.model.RemoteServer
 import com.sumiri.gss.data.model.SyncTask
-import com.sumiri.gss.data.remote.SmbStorageClient
+import com.sumiri.gss.data.remote.StorageClientFactory
 import com.sumiri.gss.sync.ConflictType
 import com.sumiri.gss.sync.DiffEngine
 import com.sumiri.gss.sync.FileConflict
@@ -36,6 +38,8 @@ import com.sumiri.gss.sync.RemoteAddedAction
 import com.sumiri.gss.sync.SyncController
 import kotlinx.coroutines.launch
 import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 
 const val TASK_SYNC_ALL_ID = "SYNC_ALL"
@@ -46,8 +50,6 @@ private enum class AutoCheckState { NONE, ERROR, SYNCED, INFO }
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun HomeScreen(
-    server: RemoteServer,
-    shareName: String,
     taskList: List<SyncTask>,
     activeTaskId: String,
     onActiveTaskSelected: (String) -> Unit,
@@ -58,6 +60,23 @@ fun HomeScreen(
     val context = LocalContext.current // 仅用于传给 SyncController / SMB 客户端，不在此读取字符串资源
     val coroutineScope = rememberCoroutineScope()
     val scrollState = rememberScrollState()
+
+    // 用于按任务协议取得服务器配置
+    val prefsManager = remember { PreferencesManager(context) }
+
+    /**
+     * 按任务自身的协议解析出服务器配置。
+     *
+     * 每个映射独立记录协议，因此 SMB 映射与 WebDAV 映射可以并存：
+     * 这里不再使用外面传进来的单一 server，而是查该任务所属协议的那套配置。
+     * 返回 (服务器, 共享名)。
+     */
+    fun serverForTask(task: SyncTask): Pair<RemoteServer, String> {
+        // 旧数据可能因 Gson 反序列化导致 protocol 为 null，这里兜底为 SMB
+        @Suppress("USELESS_ELVIS")
+        val protocol = task.protocol ?: ProtocolType.SMB
+        return prefsManager.loadServerFor(protocol)
+    }
 
     var isOperating by remember { mutableStateOf(false) }
     // stringResource 必须在 remember 的 lambda 之外调用（lambda 不是 @Composable 上下文）
@@ -97,12 +116,14 @@ fun HomeScreen(
     val msgConflictCancel = stringResource(R.string.conflict_cancel) // 稍后处理
     val msgCommonCancel = stringResource(R.string.common_cancel)     // 取消
 
-    val smbClient = remember { SmbStorageClient() }
-    val syncController = remember { SyncController(smbClient) }
+    // 存储客户端按服务器协议动态选择（SMB / WebDAV）
+    // 注意：不要在这里传入固定的 SmbStorageClient，否则 WebDAV 配置不会生效。
+    val syncController = remember { SyncController() }
 
     val isSyncAllMode = activeTaskId == TASK_SYNC_ALL_ID
     val currentTask = remember(taskList, activeTaskId) {
-        taskList.find { it.id == activeTaskId } ?: taskList.firstOrNull()
+        // 用「协议:任务名」匹配，避免同名 SMB / WebDAV 映射互相串台
+        taskList.find { taskUniqueKey(it) == activeTaskId } ?: taskList.firstOrNull()
     }
 
     // 在 Composable 作用域内提前解析字符串资源。
@@ -129,16 +150,9 @@ fun HomeScreen(
     val msgRemoteManifestRebuilt = stringResource(R.string.tip_remote_manifest_rebuilt) // 已自动补回远端清单，存档内容一致
 
     // 后台连通性预检与 3-Way 变动检测
-    LaunchedEffect(currentTask, taskList, server, shareName, isSyncAllMode, refreshTrigger) {
+    LaunchedEffect(currentTask, taskList, isSyncAllMode, refreshTrigger) {
         if (taskList.isEmpty()) {
             autoCheckTip = msgNoRules
-            autoCheckState = AutoCheckState.INFO
-            isSmbAvailable = false
-            return@LaunchedEffect
-        }
-
-        if (server.baseUrl.isBlank()) {
-            autoCheckTip = msgNoIp
             autoCheckState = AutoCheckState.INFO
             isSmbAvailable = false
             return@LaunchedEffect
@@ -148,14 +162,30 @@ fun HomeScreen(
         autoCheckTip = msgTestingConn
         autoCheckState = AutoCheckState.INFO
 
-        val testRes = smbClient.testConnection(server, shareName)
-        if (testRes.isFailure || !testRes.getOrDefault(false)) {
-            val errReason = testRes.exceptionOrNull()?.message ?: msgUnknownReason
-            autoCheckTip = msgConnFailedFmt.format(errReason)
-            autoCheckState = AutoCheckState.ERROR
-            isSmbAvailable = false
-            isCheckingDiff = false
-            return@LaunchedEffect
+        // 按任务逐个检查所属协议的连接（SMB 与 WebDAV 配置各自独立）
+        val tasksToCheck0 = if (isSyncAllMode) taskList else listOfNotNull(currentTask)
+        val checkedServers = mutableSetOf<String>()
+        for (t in tasksToCheck0) {
+            val (srv, sh) = serverForTask(t)
+            val key = "${t.protocol}|${srv.baseUrl}|$sh"
+            if (!checkedServers.add(key)) continue
+
+            if (srv.baseUrl.isBlank()) {
+                autoCheckTip = msgNoIp
+                autoCheckState = AutoCheckState.INFO
+                isSmbAvailable = false
+                isCheckingDiff = false
+                return@LaunchedEffect
+            }
+            val testRes = StorageClientFactory.create(srv).testConnection(srv, sh)
+            if (testRes.isFailure || !testRes.getOrDefault(false)) {
+                val errReason = testRes.exceptionOrNull()?.message ?: msgUnknownReason
+                autoCheckTip = msgConnFailedFmt.format(errReason)
+                autoCheckState = AutoCheckState.ERROR
+                isSmbAvailable = false
+                isCheckingDiff = false
+                return@LaunchedEffect
+            }
         }
 
         isSmbAvailable = true
@@ -172,14 +202,16 @@ fun HomeScreen(
             var remoteManifestRebuilt = false
 
             for (taskItem in tasksToCheck) {
+                // 按该任务自己的协议解析服务器（SMB / WebDAV 各自独立）
+                val (taskServer, taskShare) = serverForTask(taskItem)
                 val localDir = File(taskItem.localUri)
-                val baseManifest = syncController.loadBaseManifest(context, taskItem.id)
+                val baseManifest = syncController.loadBaseManifest(context, taskItem.id, taskItem.protocol)
                 val localManifest = LocalFileEngine.generateManifest(taskItem.id, localDir)
                 // 远端使用真实扫描结果（而非仅 manifest.json），才能感知外部改动
                 val remoteState = try {
                     syncController.buildRemoteManifest(
-                        server = server,
-                        shareName = shareName,
+                        server = taskServer,
+                        shareName = taskShare,
                         remoteTaskFolder = taskItem.remotePath,
                         taskId = taskItem.id
                     )
@@ -212,7 +244,7 @@ fun HomeScreen(
 
                 if (canAutoRebuildManifest) {
                     val rebuilt = runCatching {
-                        smbClient.writeManifest(server, shareName, taskItem.remotePath, remoteManifest)
+                        StorageClientFactory.create(taskServer).writeManifest(taskServer, taskShare, taskItem.remotePath, remoteManifest)
                     }
                     if (rebuilt.isSuccess) {
                         // 补回成功后视为已同步：清单已恢复，各项计数都不需要增加，
@@ -312,9 +344,14 @@ fun HomeScreen(
                             text = stringResource(R.string.home_task_local_prefix) + currentTask.localUri, // 本地目录: 
                             style = MaterialTheme.typography.bodySmall
                         )
+                        val (taskServer, taskShare) = serverForTask(currentTask)
                         Text(
                             text = stringResource(R.string.home_task_remote_prefix) + // 远端目录: 
-                                "${server.baseUrl}/$shareName/${currentTask.remotePath}",
+                                if (currentTask.protocol == ProtocolType.WEBDAV) {
+                                    "${taskServer.baseUrl.trimEnd('/')}/${currentTask.remotePath}"
+                                } else {
+                                    "${taskServer.baseUrl}/${taskShare}/${currentTask.remotePath}"
+                                },
                             style = MaterialTheme.typography.bodySmall
                         )
                     }
@@ -329,7 +366,7 @@ fun HomeScreen(
 
         // 自动检测与刷新卡片
         autoCheckTip?.let { tipText ->
-            val isError = taskList.isEmpty() || (!isSmbAvailable && server.baseUrl.isNotBlank())
+            val isError = taskList.isEmpty() || !isSmbAvailable
             Surface(
                 color = if (isError) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
                 shape = MaterialTheme.shapes.small,
@@ -386,8 +423,10 @@ fun HomeScreen(
                         for ((index, taskItem) in tasksToSync.withIndex()) {
                             val targetLocalDir = File(taskItem.localUri)
                             targetLocalDir.mkdirs()
+                            // 按该任务自己的协议解析服务器
+                            val (taskServer, taskShare) = serverForTask(taskItem)
                             logText = msgPushProgressFmt.format(index + 1, tasksToSync.size, taskItem.id) // 正在推送 (%1$d/%2$d): Task %3$s...
-                            syncController.pushToSmb(context, taskItem, server, shareName, targetLocalDir).collect { progress ->
+                            syncController.pushToSmb(context, taskItem, taskServer, taskShare, targetLocalDir).collect { progress ->
                                 // 冲突 / 需要选择基准：记下现场，等循环结束后弹窗
                                 if (progress.conflicts.isNotEmpty()) {
                                     pendingConflicts = progress.conflicts
@@ -436,8 +475,10 @@ fun HomeScreen(
                         for ((index, taskItem) in tasksToSync.withIndex()) {
                             val targetLocalDir = File(taskItem.localUri)
                             targetLocalDir.mkdirs()
+                            // 按该任务自己的协议解析服务器
+                            val (taskServer, taskShare) = serverForTask(taskItem)
                             logText = msgPullProgressFmt.format(index + 1, tasksToSync.size, taskItem.id) // 正在拉取 (%1$d/%2$d): Task %3$s...
-                            syncController.pullFromSmb(context, taskItem, server, shareName, targetLocalDir).collect { progress ->
+                            syncController.pullFromSmb(context, taskItem, taskServer, taskShare, targetLocalDir).collect { progress ->
                                 if (progress.conflicts.isNotEmpty()) {
                                     pendingConflicts = progress.conflicts
                                     conflictTask = taskItem
@@ -540,7 +581,7 @@ fun HomeScreen(
                         HorizontalDivider()
 
                         taskList.forEach { task ->
-                            val isSelected = !isSyncAllMode && task.id == currentTask?.id
+                            val isSelected = !isSyncAllMode && taskUniqueKey(task) == currentTask?.let { taskUniqueKey(it) }
                             Box(modifier = Modifier.fillMaxWidth()) {
                                 Surface(
                                     color = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
@@ -549,7 +590,7 @@ fun HomeScreen(
                                         .fillMaxWidth()
                                         .combinedClickable(
                                             onClick = {
-                                                onActiveTaskSelected(task.id)
+                                                onActiveTaskSelected(taskUniqueKey(task))
                                                 showTaskManageDialog = false
                                             },
                                             onLongClick = {
@@ -558,10 +599,28 @@ fun HomeScreen(
                                         )
                                 ) {
                                     Column(modifier = Modifier.padding(12.dp)) {
-                                        Text(
-                                            text = stringResource(R.string.home_task_rule_name_prefix) + task.id, // 规则名称: 
-                                            style = MaterialTheme.typography.titleSmall
-                                        )
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Text(
+                                                text = stringResource(R.string.home_task_rule_name_prefix) + task.id, // 规则名称: 
+                                                style = MaterialTheme.typography.titleSmall
+                                            )
+                                            Spacer(modifier = Modifier.width(8.dp))
+                                            // 协议标签，方便区分 SMB / WebDAV 映射
+                                            Surface(
+                                                color = if (task.protocol == ProtocolType.WEBDAV) {
+                                                    MaterialTheme.colorScheme.tertiaryContainer
+                                                } else {
+                                                    MaterialTheme.colorScheme.secondaryContainer
+                                                },
+                                                shape = MaterialTheme.shapes.extraSmall
+                                            ) {
+                                                Text(
+                                                    text = if (task.protocol == ProtocolType.WEBDAV) "WebDAV" else "SMB",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                                )
+                                            }
+                                        }
                                         Text(
                                             text = stringResource(R.string.home_task_local_prefix_short) + task.localUri, // 本地: 
                                             style = MaterialTheme.typography.bodySmall
@@ -580,7 +639,7 @@ fun HomeScreen(
                                         .padding(end = 4.dp)
                                 ) {
                                     DropdownMenu(
-                                        expanded = (taskForMenu?.id == task.id),
+                                        expanded = (taskForMenu?.let { taskUniqueKey(it) } == taskUniqueKey(task)),
                                         onDismissRequest = { taskForMenu = null }
                                     ) {
                                         DropdownMenuItem(
@@ -758,11 +817,12 @@ fun HomeScreen(
                         onClick = {
                             coroutineScope.launch {
                                 isOperating = true
+                                val (taskServer, taskShare) = serverForTask(task)
                                 syncController.resolveConflict(
                                     context = context,
                                     task = task,
-                                    server = server,
-                                    shareName = shareName,
+                                    server = taskServer,
+                                    shareName = taskShare,
                                     localDir = File(task.localUri),
                                     conflict = conflict,
                                     keepLocal = false
@@ -787,11 +847,12 @@ fun HomeScreen(
                         onClick = {
                             coroutineScope.launch {
                                 isOperating = true
+                                val (taskServer, taskShare) = serverForTask(task)
                                 syncController.resolveConflict(
                                     context = context,
                                     task = task,
-                                    server = server,
-                                    shareName = shareName,
+                                    server = taskServer,
+                                    shareName = taskShare,
                                     localDir = File(task.localUri),
                                     conflict = conflict,
                                     keepLocal = true
@@ -871,11 +932,12 @@ fun HomeScreen(
                     onClick = {
                         coroutineScope.launch {
                             isOperating = true
+                            val (taskServer, taskShare) = serverForTask(task)
                             syncController.resolveRemoteDeleted(
                                 context = context,
                                 task = task,
-                                server = server,
-                                shareName = shareName,
+                                server = taskServer,
+                                shareName = taskShare,
                                 localDir = File(task.localUri),
                                 deletedFiles = remoteDeletedList,
                                 applyDelete = true
@@ -897,11 +959,12 @@ fun HomeScreen(
                         onClick = {
                             coroutineScope.launch {
                                 isOperating = true
+                                val (taskServer, taskShare) = serverForTask(task)
                                 syncController.resolveRemoteDeleted(
                                     context = context,
                                     task = task,
-                                    server = server,
-                                    shareName = shareName,
+                                    server = taskServer,
+                                    shareName = taskShare,
                                     localDir = File(task.localUri),
                                     deletedFiles = remoteDeletedList,
                                     applyDelete = false
@@ -975,11 +1038,12 @@ fun HomeScreen(
                         onClick = {
                             coroutineScope.launch {
                                 isOperating = true
+                                val (taskServer, taskShare) = serverForTask(task)
                                 syncController.resolveRemoteAddedOutside(
                                     context = context,
                                     task = task,
-                                    server = server,
-                                    shareName = shareName,
+                                    server = taskServer,
+                                    shareName = taskShare,
                                     localDir = File(task.localUri),
                                     files = remoteAddedList,
                                     action = RemoteAddedAction.SYNC
@@ -998,11 +1062,12 @@ fun HomeScreen(
                         onClick = {
                             coroutineScope.launch {
                                 isOperating = true
+                                val (taskServer, taskShare) = serverForTask(task)
                                 syncController.resolveRemoteAddedOutside(
                                     context = context,
                                     task = task,
-                                    server = server,
-                                    shareName = shareName,
+                                    server = taskServer,
+                                    shareName = taskShare,
                                     localDir = File(task.localUri),
                                     files = remoteAddedList,
                                     action = RemoteAddedAction.DELETE_REMOTE
@@ -1066,11 +1131,12 @@ fun HomeScreen(
                             val localDir = File(task.localUri)
                             localDir.mkdirs()
                             // 以本地为准：直接推送（远端整体被本地覆盖）
+                            val (taskServer, taskShare) = serverForTask(task)
                             syncController.forceRebuild(
                                 context = context,
                                 task = task,
-                                server = server,
-                                shareName = shareName,
+                                server = taskServer,
+                                shareName = taskShare,
                                 localDir = localDir,
                                 preferLocal = true
                             ).collect { progress -> logText = progress.error ?: progress.statusText }
@@ -1102,11 +1168,12 @@ fun HomeScreen(
                                     val localDir = File(task.localUri)
                                     localDir.mkdirs()
                                     // 以远端为准：从远端整体下载（本地被覆盖）
+                                    val (taskServer, taskShare) = serverForTask(task)
                                     syncController.forceRebuild(
                                         context = context,
                                         task = task,
-                                        server = server,
-                                        shareName = shareName,
+                                        server = taskServer,
+                                        shareName = taskShare,
                                         localDir = localDir,
                                         preferLocal = false
                                     ).collect { progress -> logText = progress.error ?: progress.statusText }
@@ -1154,6 +1221,6 @@ private fun formatSize(bytes: Long): String {
 /** 格式化时间，用于冲突弹窗展示 */
 private fun formatTime(millis: Long): String {
     if (millis <= 0) return "-"
-    val fmt = java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.getDefault())
-    return fmt.format(java.util.Date(millis))
+    val fmt = SimpleDateFormat("MM-dd HH:mm", Locale.getDefault())
+    return fmt.format(Date(millis))
 }

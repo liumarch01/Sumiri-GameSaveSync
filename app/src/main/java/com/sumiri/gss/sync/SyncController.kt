@@ -5,9 +5,12 @@ import com.google.gson.Gson
 import com.sumiri.gss.data.local.LocalFileEngine
 import com.sumiri.gss.data.model.FileEntry
 import com.sumiri.gss.data.model.Manifest
+import com.sumiri.gss.data.model.ProtocolType
 import com.sumiri.gss.data.model.RemoteServer
 import com.sumiri.gss.data.model.SyncTask
 import com.sumiri.gss.data.remote.SmbStorageClient
+import com.sumiri.gss.data.remote.StorageClient
+import com.sumiri.gss.data.remote.StorageClientFactory
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
@@ -81,11 +84,23 @@ data class RemoteManifestState(    /** 由远端真实文件推导出的清单�
 
 /**
  * 核心 3-Way 同步控制器 (Push / Pull)
+ *
+ * 通过 [StorageClient] 接口访问远端，实际使用 SMB 还是 WebDAV 由传入服务器配置的
+ * [ProtocolType] 决定（见 [StorageClientFactory]）。
  */
 class SyncController(
-    private val smbClient: SmbStorageClient = SmbStorageClient(),
+    /**
+     * 可选的固定客户端。为 null 时按每次操作传入的 server.protocol 动态选择，
+     * 这样同一份配置里同时存在 SMB 与 WebDAV 映射时也能正确处理。
+     * 字段名沿用 smbClient 是历史原因。
+     */
+    private val smbClient: StorageClient? = null,
     private val gson: Gson = Gson()
 ) {
+
+    /** 取得本次操作应使用的存储客户端 */
+    private fun clientFor(server: RemoteServer): StorageClient =
+        smbClient ?: StorageClientFactory.create(server)
 
     /**
      * 执行 3-Way 推送 (Push: 本地 ➔ Windows 共享文件夹)
@@ -100,7 +115,7 @@ class SyncController(
         emit(SyncProgress(statusText = "正在扫描本地存档并计算 MD5..."))
 
         // 1. 读取 Base 快照
-        val baseManifest = loadBaseManifest(context, task.id)
+        val baseManifest = loadBaseManifest(context, task.id, task.protocol)
 
         // 2. 生成本地 Manifest
         val localManifest = LocalFileEngine.generateManifest(task.id, localDir)
@@ -206,8 +221,8 @@ class SyncController(
                 emit(SyncProgress(statusText = "远端清单缺失，正在根据实际文件重建清单..."))
                 // remoteManifest 本身就是由远端真实扫描得到的，其 lastModified 已是远端时间，
                 // 直接写回即可，避免用本地时间写清单导致下次无法复用 MD5。
-                val writeResult = smbClient.writeManifest(server, shareName, task.remotePath, remoteManifest)
-                saveBaseManifest(context, task.id, localManifest)
+                val writeResult = clientFor(server).writeManifest(server, shareName, task.remotePath, remoteManifest)
+                saveBaseManifest(context, task.id, task.protocol, localManifest)
                 if (writeResult.isSuccess) {
                     emit(SyncProgress(statusText = "内容一致，已自动重建远端清单", isCompleted = true))
                 } else {
@@ -216,7 +231,7 @@ class SyncController(
                 return@flow
             }
             // 同步 Base
-            saveBaseManifest(context, task.id, localManifest)
+            saveBaseManifest(context, task.id, task.protocol, localManifest)
             emit(SyncProgress(statusText = "本地与远端存档一致，无需推送！", isCompleted = true))
             return@flow
         }
@@ -236,7 +251,7 @@ class SyncController(
                 )
             )
             val remotePath = joinRemotePath(task.remotePath, fileEntry.relativePath)
-            smbClient.deleteItem(server, shareName, remotePath, isDirectory = false)
+            clientFor(server).deleteItem(server, shareName, remotePath, isDirectory = false)
         }
 
         // 6. 上传新增或修改的文件
@@ -255,7 +270,7 @@ class SyncController(
             val remotePath = joinRemotePath(task.remotePath, fileEntry.relativePath)
 
             localFile.inputStream().use { input ->
-                val uploadResult = smbClient.uploadFile(server, shareName, remotePath, input)
+                val uploadResult = clientFor(server).uploadFile(server, shareName, remotePath, input)
                 if (uploadResult.isFailure) {
                     val err = uploadResult.exceptionOrNull()?.message ?: "上传失败"
                     emit(SyncProgress(error = "推送文件 ${fileEntry.relativePath} 失败: $err"))
@@ -274,7 +289,7 @@ class SyncController(
         val updatedLocalManifest = LocalFileEngine.generateManifest(task.id, localDir)
 
         val remoteTimeMap = try {
-            smbClient.scanRemoteTree(server, shareName, task.remotePath)
+            clientFor(server).scanRemoteTree(server, shareName, task.remotePath)
                 .getOrNull()
                 ?.mapValues { it.value.lastModified }
                 ?: emptyMap()
@@ -288,10 +303,10 @@ class SyncController(
             }
         )
 
-        val writeResult = smbClient.writeManifest(server, shareName, task.remotePath, manifestForRemote)
+        val writeResult = clientFor(server).writeManifest(server, shareName, task.remotePath, manifestForRemote)
 
         if (writeResult.isSuccess) {
-            saveBaseManifest(context, task.id, updatedLocalManifest)
+            saveBaseManifest(context, task.id, task.protocol, updatedLocalManifest)
             emit(SyncProgress(statusText = "推送成功！共处理 $total 项变更喵~", isCompleted = true))
         } else {
             emit(SyncProgress(error = "远端清单更新失败: ${writeResult.exceptionOrNull()?.message}"))
@@ -330,7 +345,7 @@ class SyncController(
         // 否则用户只会看到一个无法操作的报错，无法选择「以本地为准重新上传」。
 
         // 2. 读取 Base 快照
-        val baseManifest = loadBaseManifest(context, task.id)
+        val baseManifest = loadBaseManifest(context, task.id, task.protocol)
 
         // 3. 生成本地 Manifest
         emit(SyncProgress(statusText = "正在扫描本地文件..."))
@@ -440,11 +455,11 @@ class SyncController(
         }
 
         if (filesToDownload.isEmpty() && filesToDeleteLocal.isEmpty()) {
-            saveBaseManifest(context, task.id, remoteManifest)
+            saveBaseManifest(context, task.id, task.protocol, remoteManifest)
             // 远端清单丢失但内容一致时，顺手补回清单，避免每次都重新下载校验 MD5
             if (!remoteState.hasStoredManifest) {
                 runCatching {
-                    smbClient.writeManifest(server, shareName, task.remotePath, remoteManifest)
+                    clientFor(server).writeManifest(server, shareName, task.remotePath, remoteManifest)
                 }
                 emit(SyncProgress(statusText = "本地存档已是最新，已自动重建远端清单", isCompleted = true))
                 return@flow
@@ -490,7 +505,7 @@ class SyncController(
 
             val remotePath = joinRemotePath(task.remotePath, fileEntry.relativePath)
             localFile.outputStream().use { output ->
-                val downloadResult = smbClient.downloadFile(server, shareName, remotePath, output)
+                val downloadResult = clientFor(server).downloadFile(server, shareName, remotePath, output)
                 if (downloadResult.isFailure) {
                     val err = downloadResult.exceptionOrNull()?.message ?: "下载失败"
                     emit(SyncProgress(error = "同步文件 ${fileEntry.relativePath} 失败: $err"))
@@ -501,7 +516,7 @@ class SyncController(
 
         // 7. 更新本地 Base 快照
         val finalLocalManifest = LocalFileEngine.generateManifest(task.id, localDir)
-        saveBaseManifest(context, task.id, finalLocalManifest)
+        saveBaseManifest(context, task.id, task.protocol, finalLocalManifest)
         emit(SyncProgress(statusText = "同步成功！共处理 $total 项变更喵~", isCompleted = true))
     }.flowOn(Dispatchers.IO)
 
@@ -543,7 +558,7 @@ class SyncController(
                 if (localFile.exists()) {
                     val remotePath = joinRemotePath(task.remotePath, entry.relativePath)
                     localFile.inputStream().use { input ->
-                        val r = smbClient.uploadFile(server, shareName, remotePath, input)
+                        val r = clientFor(server).uploadFile(server, shareName, remotePath, input)
                         if (r.isFailure) {
                             emit(SyncProgress(error = "上传 ${entry.relativePath} 失败: ${r.exceptionOrNull()?.message}"))
                             return@flow
@@ -555,8 +570,8 @@ class SyncController(
 
         // 处理完成后刷新 base 与远端清单，避免下次仍判定为异常
         val localManifest = LocalFileEngine.generateManifest(task.id, localDir)
-        saveBaseManifest(context, task.id, localManifest)
-        runCatching { smbClient.writeManifest(server, shareName, task.remotePath, localManifest) }
+        saveBaseManifest(context, task.id, task.protocol, localManifest)
+        runCatching { clientFor(server).writeManifest(server, shareName, task.remotePath, localManifest) }
 
         emit(
             SyncProgress(
@@ -603,7 +618,7 @@ class SyncController(
                     val target = File(localDir, entry.relativePath)
                     target.parentFile?.mkdirs()
                     target.outputStream().use { output ->
-                        val r = smbClient.downloadFile(server, shareName, remotePath, output)
+                        val r = clientFor(server).downloadFile(server, shareName, remotePath, output)
                         if (r.isFailure) {
                             emit(SyncProgress(error = "下载 ${entry.relativePath} 失败: ${r.exceptionOrNull()?.message}"))
                             return@flow
@@ -618,7 +633,7 @@ class SyncController(
                             statusText = "正在删除远端: ${entry.relativePath}"
                         )
                     )
-                    val r = smbClient.deleteItem(server, shareName, remotePath, isDirectory = false)
+                    val r = clientFor(server).deleteItem(server, shareName, remotePath, isDirectory = false)
                     if (r.isFailure) {
                         emit(SyncProgress(error = "删除远端 ${entry.relativePath} 失败: ${r.exceptionOrNull()?.message}"))
                         return@flow
@@ -629,8 +644,8 @@ class SyncController(
 
         // 处理后刷新基准与远端清单，让这些文件的状态被正式记录
         val localManifest = LocalFileEngine.generateManifest(task.id, localDir)
-        saveBaseManifest(context, task.id, localManifest)
-        runCatching { smbClient.writeManifest(server, shareName, task.remotePath, localManifest) }
+        saveBaseManifest(context, task.id, task.protocol, localManifest)
+        runCatching { clientFor(server).writeManifest(server, shareName, task.remotePath, localManifest) }
 
         emit(
             SyncProgress(
@@ -674,7 +689,7 @@ class SyncController(
             if (conflict.local != null && localFile.exists()) {
                 // 本地有文件 → 上传覆盖远端
                 localFile.inputStream().use { input ->
-                    val result = smbClient.uploadFile(server, shareName, remotePath, input)
+                    val result = clientFor(server).uploadFile(server, shareName, remotePath, input)
                     if (result.isFailure) {
                         emit(SyncProgress(error = "上传 $relativePath 失败: ${result.exceptionOrNull()?.message}"))
                         return@flow
@@ -682,7 +697,7 @@ class SyncController(
                 }
             } else {
                 // 本地已删除 → 删除远端
-                val result = smbClient.deleteItem(server, shareName, remotePath, isDirectory = false)
+                val result = clientFor(server).deleteItem(server, shareName, remotePath, isDirectory = false)
                 if (result.isFailure) {
                     emit(SyncProgress(error = "删除远端 $relativePath 失败: ${result.exceptionOrNull()?.message}"))
                     return@flow
@@ -693,7 +708,7 @@ class SyncController(
                 // 远端有文件 → 下载覆盖本地
                 localFile.parentFile?.mkdirs()
                 localFile.outputStream().use { output ->
-                    val result = smbClient.downloadFile(server, shareName, remotePath, output)
+                    val result = clientFor(server).downloadFile(server, shareName, remotePath, output)
                     if (result.isFailure) {
                         emit(SyncProgress(error = "下载 $relativePath 失败: ${result.exceptionOrNull()?.message}"))
                         return@flow
@@ -709,10 +724,10 @@ class SyncController(
 
         // 冲突解决后，用当前真实状态刷新 base，避免下次再被判定为冲突
         val localManifest = LocalFileEngine.generateManifest(task.id, localDir)
-        saveBaseManifest(context, task.id, localManifest)
+        saveBaseManifest(context, task.id, task.protocol, localManifest)
         // 同时更新远端清单
         runCatching {
-            smbClient.writeManifest(server, shareName, task.remotePath, localManifest)
+            clientFor(server).writeManifest(server, shareName, task.remotePath, localManifest)
         }
 
         emit(SyncProgress(statusText = "冲突已解决: $relativePath", isCompleted = true))
@@ -736,7 +751,7 @@ class SyncController(
         if (preferLocal) {
             // 以本地为准：上传所有本地文件，并删除远端多余文件
             val localManifest = LocalFileEngine.generateManifest(task.id, localDir)
-            val remoteFiles = smbClient.scanRemoteTree(server, shareName, task.remotePath)
+            val remoteFiles = clientFor(server).scanRemoteTree(server, shareName, task.remotePath)
                 .getOrElse { err ->
                     emit(SyncProgress(error = "扫描远端失败: ${err.message}"))
                     return@flow
@@ -748,7 +763,7 @@ class SyncController(
             for ((relPath, item) in remoteFiles) {
                 if (relPath !in localPaths) {
                     emit(SyncProgress(statusText = "删除远端多余文件: $relPath"))
-                    smbClient.deleteItem(server, shareName, item.path, isDirectory = false)
+                    clientFor(server).deleteItem(server, shareName, item.path, isDirectory = false)
                 }
             }
 
@@ -759,7 +774,7 @@ class SyncController(
                 if (!file.exists()) continue
                 val remotePath = joinRemotePath(task.remotePath, entry.relativePath)
                 file.inputStream().use { input ->
-                    val r = smbClient.uploadFile(server, shareName, remotePath, input)
+                    val r = clientFor(server).uploadFile(server, shareName, remotePath, input)
                     if (r.isFailure) {
                         emit(SyncProgress(error = "上传 ${entry.relativePath} 失败: ${r.exceptionOrNull()?.message}"))
                         return@flow
@@ -768,8 +783,8 @@ class SyncController(
             }
 
             // 3. 写清单与 base
-            smbClient.writeManifest(server, shareName, task.remotePath, localManifest)
-            saveBaseManifest(context, task.id, localManifest)
+            clientFor(server).writeManifest(server, shareName, task.remotePath, localManifest)
+            saveBaseManifest(context, task.id, task.protocol, localManifest)
             emit(SyncProgress(statusText = "已以本地为准重建完成", isCompleted = true))
         } else {
             // 以远端为准：删除本地所有文件，再下载远端全部文件
@@ -793,7 +808,7 @@ class SyncController(
                 target.parentFile?.mkdirs()
                 val remotePath = joinRemotePath(task.remotePath, entry.relativePath)
                 target.outputStream().use { output ->
-                    val r = smbClient.downloadFile(server, shareName, remotePath, output)
+                    val r = clientFor(server).downloadFile(server, shareName, remotePath, output)
                     if (r.isFailure) {
                         emit(SyncProgress(error = "下载 ${entry.relativePath} 失败: ${r.exceptionOrNull()?.message}"))
                         return@flow
@@ -803,7 +818,7 @@ class SyncController(
 
             // 3. 写 base
             val finalManifest = LocalFileEngine.generateManifest(task.id, localDir)
-            saveBaseManifest(context, task.id, finalManifest)
+            saveBaseManifest(context, task.id, task.protocol, finalManifest)
             emit(SyncProgress(statusText = "已以远端为准重建完成", isCompleted = true))
         }
     }.flowOn(Dispatchers.IO)
@@ -833,7 +848,7 @@ class SyncController(
         onProgress: (suspend (String) -> Unit)? = null
     ): RemoteManifestState {
         // 1. 扫描远端真实文件
-        val scanResult = smbClient.scanRemoteTree(server, shareName, remoteTaskFolder)
+        val scanResult = clientFor(server).scanRemoteTree(server, shareName, remoteTaskFolder)
         val realFiles = scanResult.getOrElse { error ->
             // 扫描失败必须显式失败，绝不能在远端不可读时假装「远端是空的」，
             // 否则会把所有本地文件误判为“新增”并重复上传。
@@ -841,7 +856,7 @@ class SyncController(
         }
 
         // 2. 读取 manifest.json 作为 MD5 缓存（读不到不影响正确性）
-        val storedManifest = smbClient.readManifest(server, shareName, remoteTaskFolder).getOrNull()
+        val storedManifest = clientFor(server).readManifest(server, shareName, remoteTaskFolder).getOrNull()
         val storedMap = storedManifest?.files?.associateBy { it.relativePath } ?: emptyMap()
 
         // 3. 逐文件确定 MD5
@@ -923,7 +938,7 @@ class SyncController(
                     digest.update(b, off, len)
                 }
             }
-            val result = smbClient.downloadFile(server, shareName, remoteFilePath, sink)
+            val result = clientFor(server).downloadFile(server, shareName, remoteFilePath, sink)
             if (result.isFailure) return null
             digest.digest().joinToString("") { "%02x".format(it) }
         } catch (e: Exception) {
@@ -942,18 +957,61 @@ class SyncController(
 
     // ==================== Base 快照管理 ====================
 
-    fun loadBaseManifest(context: Context, taskId: String): Manifest? {
-        val baseFile = File(context.filesDir, "manifest_base_$taskId.json")
-        if (!baseFile.exists()) return null
-        return runCatching {
-            gson.fromJson(baseFile.readText(), Manifest::class.java)
-        }.getOrNull()
+    /**
+     * 生成 base 快照文件名。
+     *
+     * base 以「协议 + 任务名」为唯一键，而不是只用任务名：
+     * 允许同时存在同名的 SMB 映射与 WebDAV 映射，两者互不干扰。
+     *
+     * 注意：升级前保存的 base 文件名没有协议前缀（manifest_base_<id>.json），
+     * 读取时若新文件不存在、而旧文件存在，会回退到旧文件，避免升级后基准丢失。
+     */
+    private fun baseFileKey(taskId: String, protocol: ProtocolType?): String {
+        val p = when (protocol) {
+            ProtocolType.WEBDAV -> "webdav"
+            else -> "smb"
+        }
+        return "${p}_$taskId"
     }
 
-    private fun saveBaseManifest(context: Context, taskId: String, manifest: Manifest) {
+    fun loadBaseManifest(context: Context, taskId: String, protocol: ProtocolType? = null): Manifest? {
+        // 1. 优先读带协议的新文件
+        val newFile = File(context.filesDir, "manifest_base_${baseFileKey(taskId, protocol)}.json")
+        if (newFile.exists()) {
+            return runCatching {
+                gson.fromJson(newFile.readText(), Manifest::class.java)
+            }.getOrNull()
+        }
+        // 2. 兼容旧版本：回退到不带协议的文件名
+        val legacyFile = File(context.filesDir, "manifest_base_$taskId.json")
+        if (legacyFile.exists()) {
+            return runCatching {
+                gson.fromJson(legacyFile.readText(), Manifest::class.java)
+            }.getOrNull()
+        }
+        return null
+    }
+
+    private fun saveBaseManifest(context: Context, taskId: String, protocol: ProtocolType?, manifest: Manifest) {
         runCatching {
-            val baseFile = File(context.filesDir, "manifest_base_$taskId.json")
+            val baseFile = File(context.filesDir, "manifest_base_${baseFileKey(taskId, protocol)}.json")
             baseFile.writeText(gson.toJson(manifest))
+        }
+    }
+
+    /**
+     * 映射任务改名后，把 base 快照文件一起改名。
+     *
+     * 否则新任务名对应不到旧 base，会被判定为「基准丢失」，
+     * 从而弹出「以本地为准还是以远端为准」的询问。
+     */
+    fun renameBaseManifest(context: Context, oldTaskId: String, newTaskId: String, protocol: ProtocolType?) {
+        runCatching {
+            val oldFile = File(context.filesDir, "manifest_base_${baseFileKey(oldTaskId, protocol)}.json")
+            val newFile = File(context.filesDir, "manifest_base_${baseFileKey(newTaskId, protocol)}.json")
+            if (!oldFile.exists()) return@runCatching
+            if (newFile.exists()) newFile.delete()
+            oldFile.renameTo(newFile)
         }
     }
 }

@@ -129,7 +129,6 @@
     <string name="settings_connection_ok">连接成功！SMB 存储服务响应正常。</string>
     <string name="settings_connection_failed">连接失败: %1$s</string>
     <string name="settings_connection_check_config">请检查服务器配置</string>
-    <string name="settings_webdav_not_implemented">WebDAV 暂未实装网络传输框架</string>
     <string name="settings_general">常规设置</string>
     <string name="settings_show_hidden_title">显示隐藏文件</string>
     <string name="settings_show_hidden_desc">在文件管理器中显示系统隐藏文件</string>
@@ -192,4 +191,7 @@
     <string name="remote_added_sync">同步到本地</string>
     <string name="remote_added_delete">删除远端文件</string>
     <string name="tip_remote_manifest_rebuilt">已自动补回远端清单，存档内容一致</string>
+    <string name="password_show">显示密码</string>
+    <string name="password_hide">隐藏密码</string>
+    <string name="webdav_presets">选择预设服务器</string>
 </resources>
