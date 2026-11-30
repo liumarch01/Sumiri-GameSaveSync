@@ -3,9 +3,9 @@
 - 这是一个用与在安卓设备与其他安卓设备之间，或是在Windows/NAS中同步存档的APP
 - 项目采用类似与Steam云存档的同步方式，通过对比文件的时间戳、文件大小，哈希值等方式来实现对比上传/同步最新的存档文件
 <p align="left">
-  <img src="README/1.png" width="10%" />
-  <img src="README/2.png" width="10%" />
-  <img src="README/3.png" width="10%" />
+  <img src="README/1.png" width="25%" />
+  <img src="README/2.png" width="25%" />
+  <img src="README/3.png" width="25%" />
 </p>
 
 ---
@@ -43,5 +43,5 @@
 - 加入一些抽象小玩意~
 
 ---
-
+- 给点Star吧求求了❤
 - 2026/11/30-23:22
