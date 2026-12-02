@@ -111,6 +111,8 @@ fun HomeScreen(
     }
 
     var isOperating by remember { mutableStateOf(false) }
+    // 当前正在执行的操作描述（用于弹窗内的进度提示，避免用户误以为卡死）
+    var operatingText by remember { mutableStateOf("") }
     // stringResource 必须在 remember 的 lambda 之外调用（lambda 不是 @Composable 上下文）
     val initialLogText = stringResource(R.string.log_ready) // 准备就绪。可在【文件管理&映射】中添加更多游戏存档映射。
     var logText by remember { mutableStateOf(initialLogText) }
@@ -147,6 +149,15 @@ fun HomeScreen(
     // 必须在组合阶段提前解析好，不能在 lambda 里调用 stringResource。
     val msgConflictCancel = stringResource(R.string.conflict_cancel) // 稍后处理
     val msgCommonCancel = stringResource(R.string.common_cancel)     // 取消
+    // 决策类弹窗执行操作时的进度提示文案（必须在组合阶段预解析，不能写进协程/lambda）
+    val msgOpKeepRemote = stringResource(R.string.op_keep_remote) // 正在应用远端版本…
+    val msgOpKeepLocal = stringResource(R.string.op_keep_local)   // 正在应用本地版本…
+    val msgOpApplyDelete = stringResource(R.string.op_apply_delete) // 正在删除本地文件…
+    val msgOpRestore = stringResource(R.string.op_restore)        // 正在重新上传到远端…
+    val msgOpSyncToLocal = stringResource(R.string.op_sync_to_local) // 正在下载到本地…
+    val msgOpDeleteRemote = stringResource(R.string.op_delete_remote) // 正在删除远端文件…
+    val msgOpRebuildLocal = stringResource(R.string.op_rebuild_local) // 正在以本地为准重建…
+    val msgOpRebuildRemote = stringResource(R.string.op_rebuild_remote) // 正在以远端为准重建…
 
     // 存储客户端按服务器协议动态选择（SMB / WebDAV）
     // 注意：不要在这里传入固定的 SmbStorageClient，否则 WebDAV 配置不会生效。
@@ -164,6 +175,7 @@ fun HomeScreen(
     val msgNoRules = stringResource(R.string.tip_no_rules)                       // 当前无任何规则，请先在‘文件管理’中添加映射
     val msgNoIp = stringResource(R.string.tip_no_ip)                             // 请先在【设置】中配置 Windows 电脑 IP 地址
     val msgTestingConn = stringResource(R.string.tip_testing_conn)               // 正在测试远端存储连通性...
+    val msgScanningRemote = stringResource(R.string.tip_scanning_remote)         // 正在扫描远端文件...
     val msgConnFailedFmt = stringResource(R.string.tip_conn_failed)              // 无法连接至远端存储服务: %1$s
     val msgUnknownReason = stringResource(R.string.connection_failed_unknown)    // 无法连接
     val msgBothChanged = stringResource(R.string.tip_both_changed)               // 检测到本地与远端均有变动，请按需选择【推送】或【同步】
@@ -221,8 +233,12 @@ fun HomeScreen(
         }
 
         isSmbAvailable = true
-
+        // 连通性其实早已确认：上面的 testConnection 只发一次深度为 0 的探测请求。
+        // 真正耗时的是接下来的远端扫描（WebDAV 下可能要逐个下载文件校验 MD5），
+        // 因此这里必须立刻把文案切走，否则用户会一直停留在“测试连通性”上，
+        // 误以为连接卡住了。
         if (currentTask != null || isSyncAllMode) {
+            autoCheckTip = msgScanningRemote
             val tasksToCheck = if (isSyncAllMode) taskList else listOfNotNull(currentTask)
             var totalRemoteChanges = 0
             var totalLocalChanges = 0
@@ -242,10 +258,15 @@ fun HomeScreen(
                 // 远端使用真实扫描结果（而非仅 manifest.json），才能感知外部改动
                 val remoteState = try {
                     syncController.buildRemoteManifest(
+                        context = context,
                         server = taskServer,
                         shareName = taskShare,
                         remoteTaskFolder = taskItem.remotePath,
-                        taskId = taskItem.id
+                        taskId = taskItem.id,
+                        protocol = taskItem.protocol,
+                        // 扫描期间有缓存失效的文件需要下载校验 MD5 时，把进度反馈到界面，
+                        // 避免长时间停留在同一句文案上让用户以为卡死
+                        onProgress = { text -> autoCheckTip = text }
                     )
                 } catch (_: Exception) {
                     // 远端扫描失败时跳过该任务，避免用“空远端”得出错误提示
@@ -353,11 +374,21 @@ fun HomeScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = stringResource(R.string.home_current_task_label), // 当前任务 (点击管理/切换)
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.primary
-                    )
+                    // 第一行：「当前任务」说明 + 协议标签。
+                    // 协议从「任务名称」后面移到这里，是为了让卡片首行就表明这个映射走哪套存储，
+                    // 不必等读到任务名称那一行才知道。
+                    // 全选模式下各任务协议可能不同，此时不显示标签，避免产生歧义。
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = stringResource(R.string.home_current_task_label), // 当前任务 (点击管理/切换)
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        if (!isSyncAllMode && currentTask != null) {
+                            Spacer(modifier = Modifier.width(8.dp))
+                            ProtocolBadge(protocol = currentTask.protocol)
+                        }
+                    }
                     Spacer(modifier = Modifier.height(4.dp))
                     if (taskList.isEmpty()) {
                         Text(stringResource(R.string.home_no_rules_title), style = MaterialTheme.typography.titleLarge) // 当前无任何映射规则
@@ -368,18 +399,12 @@ fun HomeScreen(
                             style = MaterialTheme.typography.titleLarge
                         )
                     } else if (currentTask != null) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                text = stringResource(R.string.home_task_name_prefix) + currentTask.id, // 任务名称: 
-                                style = MaterialTheme.typography.titleLarge,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f, fill = false)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            // 协议标签：不开任务列表也能看出这个映射走的是哪套存储
-                            ProtocolBadge(protocol = currentTask.protocol)
-                        }
+                        Text(
+                            text = stringResource(R.string.home_task_name_prefix) + currentTask.id, // 任务名称: 
+                            style = MaterialTheme.typography.titleLarge,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                         Text(
                             text = stringResource(R.string.home_task_local_prefix) + currentTask.localUri, // 本地目录: 
                             style = MaterialTheme.typography.bodySmall
@@ -639,18 +664,14 @@ fun HomeScreen(
                                         )
                                 ) {
                                     Column(modifier = Modifier.padding(12.dp)) {
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            Text(
-                                                text = stringResource(R.string.home_task_rule_name_prefix) + task.id, // 规则名称: 
-                                                style = MaterialTheme.typography.titleSmall,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                                modifier = Modifier.weight(1f, fill = false)
-                                            )
-                                            Spacer(modifier = Modifier.width(8.dp))
-                                            // 协议标签，方便区分 SMB / WebDAV 映射
-                                            ProtocolBadge(protocol = task.protocol)
-                                        }
+                                        // 协议标签已移到弹窗标题栏，这里只显示任务名称，
+                                        // 不再需要 Row 包裹（原来是为了让标签右对齐）。
+                                        Text(
+                                            text = stringResource(R.string.home_task_rule_name_prefix) + task.id, // 规则名称: 
+                                            style = MaterialTheme.typography.titleSmall,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
                                         Text(
                                             text = stringResource(R.string.home_task_local_prefix_short) + task.localUri, // 本地: 
                                             style = MaterialTheme.typography.bodySmall
@@ -789,9 +810,12 @@ fun HomeScreen(
 
         AlertDialog(
             onDismissRequest = {
-                pendingConflicts = emptyList()
-                conflictTask = null
-                logText = msgConflictCancel
+                // 操作进行中禁止通过点击外部 / 返回键关闭，否则会打断正在写入的同步任务
+                if (!isOperating) {
+                    pendingConflicts = emptyList()
+                    conflictTask = null
+                    logText = msgConflictCancel
+                }
             },
             title = { Text(stringResource(R.string.conflict_dialog_title)) }, // 存档冲突
             text = {
@@ -838,6 +862,7 @@ fun HomeScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
+                    OperatingProgress(visible = isOperating, text = operatingText)
                 }
             },
             confirmButton = {
@@ -847,6 +872,7 @@ fun HomeScreen(
                         onClick = {
                             coroutineScope.launch {
                                 isOperating = true
+                                operatingText = msgOpKeepRemote
                                 val (taskServer, taskShare) = serverForTask(task)
                                 syncController.resolveConflict(
                                     context = context,
@@ -859,6 +885,7 @@ fun HomeScreen(
                                 ).collect { progress ->
                                     logText = progress.error
                                         ?: progress.statusText
+                                    progress.statusText.takeIf { it.isNotBlank() }?.let { operatingText = it }
                                 }
                                 val remain = pendingConflicts.drop(1)
                                 pendingConflicts = remain
@@ -867,6 +894,7 @@ fun HomeScreen(
                                     refreshTrigger++
                                 }
                                 isOperating = false
+                                operatingText = ""
                             }
                         },
                         enabled = !isOperating
@@ -877,6 +905,7 @@ fun HomeScreen(
                         onClick = {
                             coroutineScope.launch {
                                 isOperating = true
+                                operatingText = msgOpKeepLocal
                                 val (taskServer, taskShare) = serverForTask(task)
                                 syncController.resolveConflict(
                                     context = context,
@@ -889,6 +918,7 @@ fun HomeScreen(
                                 ).collect { progress ->
                                     logText = progress.error
                                         ?: progress.statusText
+                                    progress.statusText.takeIf { it.isNotBlank() }?.let { operatingText = it }
                                 }
                                 val remain = pendingConflicts.drop(1)
                                 pendingConflicts = remain
@@ -897,6 +927,7 @@ fun HomeScreen(
                                     refreshTrigger++
                                 }
                                 isOperating = false
+                                operatingText = ""
                             }
                         },
                         enabled = !isOperating
@@ -908,7 +939,8 @@ fun HomeScreen(
                             pendingConflicts = emptyList()
                             conflictTask = null
                             logText = msgConflictCancel // 稍后处理
-                        }
+                        },
+                        enabled = !isOperating
                     ) {
                         Text(stringResource(R.string.conflict_cancel))
                     }
@@ -922,9 +954,12 @@ fun HomeScreen(
         val task = remoteDeletedTask!!
         AlertDialog(
             onDismissRequest = {
-                remoteDeletedTask = null
-                remoteDeletedList = emptyList()
-                logText = msgCommonCancel
+                // 操作进行中不允许关闭，避免打断正在执行的同步任务
+                if (!isOperating) {
+                    remoteDeletedTask = null
+                    remoteDeletedList = emptyList()
+                    logText = msgCommonCancel
+                }
             },
             title = { Text(stringResource(R.string.remote_deleted_dialog_title)) }, // 远端文件不存在
             text = {
@@ -955,6 +990,7 @@ fun HomeScreen(
                             }
                         }
                     }
+                    OperatingProgress(visible = isOperating, text = operatingText)
                 }
             },
             confirmButton = {
@@ -962,6 +998,7 @@ fun HomeScreen(
                     onClick = {
                         coroutineScope.launch {
                             isOperating = true
+                            operatingText = msgOpApplyDelete
                             val (taskServer, taskShare) = serverForTask(task)
                             syncController.resolveRemoteDeleted(
                                 context = context,
@@ -971,11 +1008,15 @@ fun HomeScreen(
                                 localDir = File(task.localUri),
                                 deletedFiles = remoteDeletedList,
                                 applyDelete = true
-                            ).collect { progress -> logText = progress.error ?: progress.statusText }
+                            ).collect { progress ->
+                                logText = progress.error ?: progress.statusText
+                                progress.statusText.takeIf { it.isNotBlank() }?.let { operatingText = it }
+                            }
                             remoteDeletedTask = null
                             remoteDeletedList = emptyList()
                             refreshTrigger++
                             isOperating = false
+                            operatingText = ""
                         }
                     },
                     enabled = !isOperating
@@ -989,6 +1030,7 @@ fun HomeScreen(
                         onClick = {
                             coroutineScope.launch {
                                 isOperating = true
+                                operatingText = msgOpRestore
                                 val (taskServer, taskShare) = serverForTask(task)
                                 syncController.resolveRemoteDeleted(
                                     context = context,
@@ -998,11 +1040,15 @@ fun HomeScreen(
                                     localDir = File(task.localUri),
                                     deletedFiles = remoteDeletedList,
                                     applyDelete = false
-                                ).collect { progress -> logText = progress.error ?: progress.statusText }
+                                ).collect { progress ->
+                                    logText = progress.error ?: progress.statusText
+                                    progress.statusText.takeIf { it.isNotBlank() }?.let { operatingText = it }
+                                }
                                 remoteDeletedTask = null
                                 remoteDeletedList = emptyList()
                                 refreshTrigger++
                                 isOperating = false
+                                operatingText = ""
                             }
                         },
                         enabled = !isOperating
@@ -1013,7 +1059,7 @@ fun HomeScreen(
                         remoteDeletedTask = null
                         remoteDeletedList = emptyList()
                         logText = msgCommonCancel
-                    }) {
+                    }, enabled = !isOperating) {
                         Text(stringResource(R.string.common_cancel))
                     }
                 }
@@ -1026,9 +1072,12 @@ fun HomeScreen(
         val task = remoteAddedTask!!
         AlertDialog(
             onDismissRequest = {
-                remoteAddedTask = null
-                remoteAddedList = emptyList()
-                logText = msgCommonCancel
+                // 操作进行中不允许关闭，避免打断正在执行的同步任务
+                if (!isOperating) {
+                    remoteAddedTask = null
+                    remoteAddedList = emptyList()
+                    logText = msgCommonCancel
+                }
             },
             title = { Text(stringResource(R.string.remote_added_dialog_title)) }, // 远端存在未知来源文件
             text = {
@@ -1059,6 +1108,7 @@ fun HomeScreen(
                             }
                         }
                     }
+                    OperatingProgress(visible = isOperating, text = operatingText)
                 }
             },
             confirmButton = {
@@ -1068,6 +1118,7 @@ fun HomeScreen(
                         onClick = {
                             coroutineScope.launch {
                                 isOperating = true
+                                operatingText = msgOpSyncToLocal
                                 val (taskServer, taskShare) = serverForTask(task)
                                 syncController.resolveRemoteAddedOutside(
                                     context = context,
@@ -1077,11 +1128,15 @@ fun HomeScreen(
                                     localDir = File(task.localUri),
                                     files = remoteAddedList,
                                     action = RemoteAddedAction.SYNC
-                                ).collect { progress -> logText = progress.error ?: progress.statusText }
+                                ).collect { progress ->
+                                    logText = progress.error ?: progress.statusText
+                                    progress.statusText.takeIf { it.isNotBlank() }?.let { operatingText = it }
+                                }
                                 remoteAddedTask = null
                                 remoteAddedList = emptyList()
                                 refreshTrigger++
                                 isOperating = false
+                                operatingText = ""
                             }
                         },
                         enabled = !isOperating
@@ -1092,6 +1147,7 @@ fun HomeScreen(
                         onClick = {
                             coroutineScope.launch {
                                 isOperating = true
+                                operatingText = msgOpDeleteRemote
                                 val (taskServer, taskShare) = serverForTask(task)
                                 syncController.resolveRemoteAddedOutside(
                                     context = context,
@@ -1101,11 +1157,15 @@ fun HomeScreen(
                                     localDir = File(task.localUri),
                                     files = remoteAddedList,
                                     action = RemoteAddedAction.DELETE_REMOTE
-                                ).collect { progress -> logText = progress.error ?: progress.statusText }
+                                ).collect { progress ->
+                                    logText = progress.error ?: progress.statusText
+                                    progress.statusText.takeIf { it.isNotBlank() }?.let { operatingText = it }
+                                }
                                 remoteAddedTask = null
                                 remoteAddedList = emptyList()
                                 refreshTrigger++
                                 isOperating = false
+                                operatingText = ""
                             }
                         },
                         enabled = !isOperating
@@ -1119,7 +1179,7 @@ fun HomeScreen(
                         remoteAddedTask = null
                         remoteAddedList = emptyList()
                         logText = msgCommonCancel
-                    }) {
+                    }, enabled = !isOperating) {
                         Text(stringResource(R.string.common_cancel))
                     }
                 }
@@ -1132,8 +1192,11 @@ fun HomeScreen(
         val task = rebuildChoiceTask!!
         AlertDialog(
             onDismissRequest = {
-                rebuildChoiceTask = null
-                logText = msgCommonCancel
+                // 操作进行中不允许关闭，避免打断正在执行的同步任务
+                if (!isOperating) {
+                    rebuildChoiceTask = null
+                    logText = msgCommonCancel
+                }
             },
             title = {
                 Text(
@@ -1145,19 +1208,23 @@ fun HomeScreen(
                 )
             },
             text = {
-                Text(
-                    if (rebuildIsWipedOut) {
-                        stringResource(R.string.rebuild_wiped_message) // 远端目录中已没有任何文件与清单…
-                    } else {
-                        stringResource(R.string.rebuild_dialog_message) // 本地与远端都有存档，但缺少同步基准…
-                    }
-                )
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Text(
+                        if (rebuildIsWipedOut) {
+                            stringResource(R.string.rebuild_wiped_message) // 远端目录中已没有任何文件与清单…
+                        } else {
+                            stringResource(R.string.rebuild_dialog_message) // 本地与远端都有存档，但缺少同步基准…
+                        }
+                    )
+                    OperatingProgress(visible = isOperating, text = operatingText)
+                }
             },
             confirmButton = {
                 TextButton(
                     onClick = {
                         coroutineScope.launch {
                             isOperating = true
+                            operatingText = msgOpRebuildLocal
                             val localDir = File(task.localUri)
                             localDir.mkdirs()
                             // 以本地为准：直接推送（远端整体被本地覆盖）
@@ -1169,11 +1236,15 @@ fun HomeScreen(
                                 shareName = taskShare,
                                 localDir = localDir,
                                 preferLocal = true
-                            ).collect { progress -> logText = progress.error ?: progress.statusText }
+                            ).collect { progress ->
+                                logText = progress.error ?: progress.statusText
+                                progress.statusText.takeIf { it.isNotBlank() }?.let { operatingText = it }
+                            }
                             rebuildChoiceTask = null
                             rebuildIsWipedOut = false
                             refreshTrigger++
                             isOperating = false
+                            operatingText = ""
                         }
                     },
                     enabled = !isOperating
@@ -1195,6 +1266,7 @@ fun HomeScreen(
                             onClick = {
                                 coroutineScope.launch {
                                     isOperating = true
+                                    operatingText = msgOpRebuildRemote
                                     val localDir = File(task.localUri)
                                     localDir.mkdirs()
                                     // 以远端为准：从远端整体下载（本地被覆盖）
@@ -1206,11 +1278,15 @@ fun HomeScreen(
                                         shareName = taskShare,
                                         localDir = localDir,
                                         preferLocal = false
-                                    ).collect { progress -> logText = progress.error ?: progress.statusText }
+                                    ).collect { progress ->
+                                        logText = progress.error ?: progress.statusText
+                                        progress.statusText.takeIf { it.isNotBlank() }?.let { operatingText = it }
+                                    }
                                     rebuildChoiceTask = null
                                     rebuildIsWipedOut = false
                                     refreshTrigger++
                                     isOperating = false
+                                    operatingText = ""
                                 }
                             },
                             enabled = !isOperating
@@ -1222,7 +1298,7 @@ fun HomeScreen(
                         rebuildChoiceTask = null
                         rebuildIsWipedOut = false
                         logText = msgCommonCancel
-                    }) {
+                    }, enabled = !isOperating) {
                         Text(
                             if (rebuildIsWipedOut) {
                                 stringResource(R.string.rebuild_wiped_cancel) // 暂不处理
@@ -1253,4 +1329,27 @@ private fun formatTime(millis: Long): String {
     if (millis <= 0) return "-"
     val fmt = SimpleDateFormat("MM-dd HH:mm", Locale.getDefault())
     return fmt.format(Date(millis))
+}
+
+/**
+ * 弹窗内的「正在执行」进度提示。
+ *
+ * 用户点了「保留本地 / 使用远端 / 覆盖」这类按钮后，实际操作可能要持续数秒到数十秒
+ * （下载或上传整个存档目录）。此前弹窗会立即关闭、按钮恢复，界面上没有任何进行中的迹象，
+ * 用户无法判断是在正常工作还是已经卡死。
+ *
+ * 这里在弹窗内显示一条不确定进度条 + 当前动作描述，操作结束后随弹窗一起消失。
+ */
+@Composable
+private fun OperatingProgress(visible: Boolean, text: String) {
+    if (!visible) return
+    Column(modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
+        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+        Spacer(modifier = Modifier.height(6.dp))
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
 }

@@ -22,19 +22,20 @@
 
     <!-- ══════════════ [4] 主页 - 状态检测提示 ══════════════ -->
     <string name="tip_no_rules">当前无任何规则，请先在【文件管理】中添加映射</string>
-    <string name="tip_no_ip">请先在【设置】中配置 Windows 电脑 IP 地址</string>
+    <string name="tip_no_ip">请先在【设置】中配置远端存储 IP 地址</string>
     <string name="tip_testing_conn">正在测试远端存储连通性...</string>
+    <string name="tip_scanning_remote">正在扫描远端文件...</string>
     <string name="tip_conn_failed">无法连接至远端存储服务: %1$s</string>
     <string name="tip_both_changed">检测到本地与远端均有变动，请按需选择【推送】或【同步】</string>
     <string name="tip_remote_changed">检测到远端有更新的存档变更 (%1$d 项)，建议执行【同步】</string>
     <string name="tip_local_changed">检测到本地有未推送的最新存档 (%1$d 项)，建议执行【推送】</string>
-    <string name="tip_fully_synced">本地与远端存档完全同步，已是最新版本</string>
+    <string name="tip_fully_synced">本地与远端存档完全同步~已是最新版本！</string>
     <string name="tip_all_tasks_mode">当前模式：全选所有任务</string>
     <string name="connection_failed_unknown">无法连接</string>
-    <string name="log_ready">准备就绪。可在【文件管理&amp;映射】中添加更多游戏存档映射喵~</string>
+    <string name="log_ready">准备就绪！可在【文件管理&amp;映射】中添加更多游戏存档映射喵~</string>
 
     <!-- ══════════════ [5] 主页 - 任务卡片与操作按钮 ══════════════ -->
-    <string name="home_current_task_label">当前任务 (管理)</string>
+    <string name="home_current_task_label">同步任务管理</string>
     <string name="home_no_rules_title">当前无任何映射规则</string>
     <string name="home_no_rules_hint">请先在【文件管理&amp;映射】中添加规则</string>
     <string name="home_all_tasks_title">所有任务 (%1$d 个)</string>
@@ -101,14 +102,14 @@
 
     <!-- 远端文件缺失弹窗（可能是外部误删） -->
     <string name="remote_deleted_dialog_title">远端文件不存在</string>
-    <string name="remote_deleted_dialog_message">以下文件在远端已不存在？可能是您在远端主动删除，也可能是在电脑上误删/移动。请选择如何处理：</string>
+    <string name="remote_deleted_dialog_message">以下文件在远端已不存在？可能是您在远端主动删除，也可能是在电脑上误删/移动？请选择如何处理：</string>
     <string name="remote_deleted_apply_delete">同步删除</string>
     <string name="remote_deleted_restore">重新上传</string>
     <string name="tip_remote_deleted">远端已删除 %1$d 个文件，建议执行【同步】</string>
 
     <!-- 来源未知的远端文件弹窗（绕过 App 加入的文件） -->
     <string name="remote_added_dialog_title">远端存在未知来源文件</string>
-    <string name="remote_added_dialog_message">以下文件在远端存在，但不是通过本应用添加的（可能是在电脑上手动拷入）。请选择如何处理：</string>
+    <string name="remote_added_dialog_message">以下文件在远端存在，但不是通过本应用添加的（可能是在电脑上手动拷入）？请选择如何处理：</string>
     <string name="remote_added_sync">同步到本地</string>
     <string name="remote_added_delete">删除远端文件</string>
     <string name="tip_remote_added_outside">远端有 %1$d 个非同步添加的文件，建议执行【同步】</string>
@@ -169,7 +170,7 @@
     <!-- 顶部协议标题 -->
     <string name="settings_protocol_smb_title">SMB协议配置</string>
     <string name="settings_protocol_webdav_title">WebDAV协议配置</string>
-    <string name="settings_switch_protocol_hint">(切换)</string>
+    <string name="settings_switch_protocol_hint">(切换协议)</string>
     <!-- SMB 表单 -->
     <string name="settings_smb_ip_label">远端地址</string>
     <string name="settings_smb_ip_placeholder">例如: 192.168.100.91</string>
@@ -241,6 +242,16 @@
     <string name="main_dialog_reset_config_title">重置配置</string>
     <string name="main_dialog_reset_config_message">确定要清除保存的所有服务器与映射配置吗？此操作无法撤销！</string>
     <string name="main_dialog_reset_confirm">确定重置</string>
+
+    <!-- ══════════════ [12] 决策弹窗 - 执行中进度提示 ══════════════ -->
+    <string name="op_keep_remote">正在应用远端版本…</string>
+    <string name="op_keep_local">正在应用本地版本…</string>
+    <string name="op_apply_delete">正在删除本地文件…</string>
+    <string name="op_restore">正在重新上传到远端…</string>
+    <string name="op_sync_to_local">正在下载到本地…</string>
+    <string name="op_delete_remote">正在删除远端文件…</string>
+    <string name="op_rebuild_local">正在以本地为准重建…</string>
+    <string name="op_rebuild_remote">正在以远端为准重建…</string>
 </resources>
     <!--
     ═══════════════════════════════════════════════════════════════
@@ -257,7 +268,8 @@
        [8] 文件管理页
        [9] 设置页 - 存储协议配置
        [10] 设置页 - 常规设置与关于
-       [11] 其他
+       [11] 主界面 - 顶栏操作与重置
+       [12] 决策弹窗 - 执行中进度提示
     ───────────────────────────────────────────────────────────────
      维护约定（重要）
     ───────────────────────────────────────────────────────────────

@@ -6,7 +6,7 @@
     <!-- ══════════════ [2] 底部 Tab / 顶栏标题 ══════════════ -->
     <!-- 底部导航栏 -->
     <string name="tab_home">Home</string>
-    <string name="tab_file_manager">File</string>
+    <string name="tab_file_manager">FileManager</string>
     <string name="tab_settings">Settings</string>
     <!-- 顶部标题栏 -->
     <string name="title_home">GameSaveSync</string>

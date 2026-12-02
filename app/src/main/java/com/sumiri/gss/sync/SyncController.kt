@@ -65,6 +65,17 @@ data class RemoteManifestState(    /** 由远端真实文件推导出的清单�
     val realFileCount: Int,
     /** 读取 MD5 失败、已被排除的文件相对路径 */
     val md5FailedFiles: List<String> = emptyList(),
+    /** 直接采信远端 json 记录（大小一致）而复用 MD5 的文件数 —— 这些都**没有下载** */
+    val md5ReusedFromJson: Int = 0,
+    /** 因为新增/大小变化/json 缺 MD5 而下载校验的文件数 */
+    val md5Downloaded: Int = 0,
+    /**
+     * 相对路径 → 已在本地缓存好的远端文件。
+     *
+     * 下载校验时顺带落盘，后续 3-Way 判定「需要下载到本地」时直接复用，
+     * 避免同一个文件下载两次。同步流程结束后应清理缓存目录。
+     */
+    val cachedFiles: Map<String, File> = emptyMap(),
     /**
      * 远端 manifest.json 中记录过、但远端磁盘上已不存在的文件路径。
      *
@@ -123,10 +134,12 @@ class SyncController(
         emit(SyncProgress(statusText = "正在扫描远端真实文件..."))
         // 3. 构建远端真实 Manifest（递归扫描 + manifest.json 的 MD5 缓存合并）
         val remoteState = buildRemoteManifest(
+            context = context,
             server = server,
             shareName = shareName,
             remoteTaskFolder = task.remotePath,
             taskId = task.id,
+            protocol = task.protocol,
             onProgress = { msg -> emit(SyncProgress(statusText = msg)) }
         )
         val remoteManifest = remoteState.manifest
@@ -222,7 +235,11 @@ class SyncController(
                 // remoteManifest 本身就是由远端真实扫描得到的，其 lastModified 已是远端时间，
                 // 直接写回即可，避免用本地时间写清单导致下次无法复用 MD5。
                 val writeResult = clientFor(server).writeManifest(server, shareName, task.remotePath, remoteManifest)
-                saveBaseManifest(context, task.id, task.protocol, localManifest)
+                // remoteManifest 的 lastModified 已是远端时间，base 直接用它与远端清单保持一致
+                saveBaseManifestAligned(
+                    context, task.id, task.protocol, remoteManifest,
+                    remoteManifest.files.associate { it.relativePath to it.lastModified }
+                )
                 if (writeResult.isSuccess) {
                     emit(SyncProgress(statusText = "内容一致，已自动重建远端清单", isCompleted = true))
                 } else {
@@ -231,8 +248,25 @@ class SyncController(
                 return@flow
             }
             // 同步 Base
-            saveBaseManifest(context, task.id, task.protocol, localManifest)
-            emit(SyncProgress(statusText = "本地与远端存档一致，无需推送！", isCompleted = true))
+            // 内容已确认一致，base 一律取「远端时间」，保证下次比对时两端同源
+            saveBaseManifestAligned(
+                context, task.id, task.protocol, localManifest,
+                remoteManifest.files.associate { it.relativePath to it.lastModified }
+            )
+
+            // 推送时没有「本地→远端」的改动，但这不代表两边已同步：
+            // 远端可能反而有需要拉到本地的变动（pullDownload / pullDeleteLocal）。
+            // 此时若只说「无需推送」，用户会误以为已经一致，从而不知道应该点【同步】。
+            // 因此这里按远端实际情况给出不同提示：
+            //   a) 远端确有需要拉取的变动 → 明确提示改点【同步】
+            //   b) 两边确实一致           → 才说「无需推送」
+            val pendingPull = diff3Way.pullDownload.size + diff3Way.pullDeleteLocal.size
+            val statusText = if (pendingPull > 0) {
+                "本地没有需要推送的改动，但远端有 ${pendingPull} 项更新，请点【同步】拉取"
+            } else {
+                "本地与远端存档一致，无需推送！"
+            }
+            emit(SyncProgress(statusText = statusText, isCompleted = true))
             return@flow
         }
 
@@ -288,14 +322,7 @@ class SyncController(
         emit(SyncProgress(statusText = "正在更新远端与本地快照 (manifest.json)..."))
         val updatedLocalManifest = LocalFileEngine.generateManifest(task.id, localDir)
 
-        val remoteTimeMap = try {
-            clientFor(server).scanRemoteTree(server, shareName, task.remotePath)
-                .getOrNull()
-                ?.mapValues { it.value.lastModified }
-                ?: emptyMap()
-        } catch (_: Exception) {
-            emptyMap()
-        }
+        val remoteTimeMap = scanRemoteTimeMap(server, shareName, task.remotePath)
 
         val manifestForRemote = updatedLocalManifest.copy(
             files = updatedLocalManifest.files.map { entry ->
@@ -306,7 +333,9 @@ class SyncController(
         val writeResult = clientFor(server).writeManifest(server, shareName, task.remotePath, manifestForRemote)
 
         if (writeResult.isSuccess) {
-            saveBaseManifest(context, task.id, task.protocol, updatedLocalManifest)
+            // base 也必须存「远端时间」，否则下次比对时本地时间与远端时间天然不等，
+            // 会反复误报「远端有变更」。详见 saveBaseManifestAligned 的注释。
+            saveBaseManifestAligned(context, task.id, task.protocol, updatedLocalManifest, remoteTimeMap)
             emit(SyncProgress(statusText = "推送成功！共处理 $total 项变更喵~", isCompleted = true))
         } else {
             emit(SyncProgress(error = "远端清单更新失败: ${writeResult.exceptionOrNull()?.message}"))
@@ -328,10 +357,12 @@ class SyncController(
         // 1. 构建远端真实 Manifest（递归扫描 + manifest.json 的 MD5 缓存合并）
         val remoteState = try {
             buildRemoteManifest(
+                context = context,
                 server = server,
                 shareName = shareName,
                 remoteTaskFolder = task.remotePath,
                 taskId = task.id,
+                protocol = task.protocol,
                 onProgress = { msg -> emit(SyncProgress(statusText = msg)) }
             )
         } catch (e: Exception) {
@@ -455,7 +486,11 @@ class SyncController(
         }
 
         if (filesToDownload.isEmpty() && filesToDeleteLocal.isEmpty()) {
-            saveBaseManifest(context, task.id, task.protocol, remoteManifest)
+            // remoteManifest 由远端真实扫描构建，已是远端时间；base 与之一致即可
+            saveBaseManifestAligned(
+                context, task.id, task.protocol, remoteManifest,
+                remoteManifest.files.associate { it.relativePath to it.lastModified }
+            )
             // 远端清单丢失但内容一致时，顺手补回清单，避免每次都重新下载校验 MD5
             if (!remoteState.hasStoredManifest) {
                 runCatching {
@@ -464,7 +499,16 @@ class SyncController(
                 emit(SyncProgress(statusText = "本地存档已是最新，已自动重建远端清单", isCompleted = true))
                 return@flow
             }
-            emit(SyncProgress(statusText = "本地存档已是最新，无需拉取！", isCompleted = true))
+            // 没有可拉取的变动，但本地可能有未推送的改动（新增/修改）。
+            // 这种「点错了按钮」的情况必须明确提示改点【推送】，
+            // 只说「无需拉取」会让用户误以为两边已经一致。
+            val pendingPush = diff3Way.pushUpload.size
+            val statusText = if (pendingPush > 0) {
+                "远端没有需要拉取的更新，但本地有 $pendingPush 项改动尚未推送，请点【推送】上传"
+            } else {
+                "本地存档已是最新，无需拉取！"
+            }
+            emit(SyncProgress(statusText = statusText, isCompleted = true))
             return@flow
         }
 
@@ -503,6 +547,18 @@ class SyncController(
             val localFile = File(localDir, fileEntry.relativePath)
             localFile.parentFile?.mkdirs()
 
+            // 优先复用「校验 MD5 时已下载好」的缓存文件，避免同一个文件下载第二遍
+            val cached = remoteState.cachedFiles[fileEntry.relativePath]
+            if (cached != null && cached.exists()) {
+                try {
+                    cached.copyTo(localFile, overwrite = true)
+                } catch (e: Exception) {
+                    emit(SyncProgress(error = "写入 ${fileEntry.relativePath} 失败: ${e.message}"))
+                    return@flow
+                }
+                return@forEach
+            }
+
             val remotePath = joinRemotePath(task.remotePath, fileEntry.relativePath)
             localFile.outputStream().use { output ->
                 val downloadResult = clientFor(server).downloadFile(server, shareName, remotePath, output)
@@ -515,8 +571,14 @@ class SyncController(
         }
 
         // 7. 更新本地 Base 快照
+        // 拉取完成后本地与远端内容一致，base 必须取远端时间，否则下次比对会误报变更
         val finalLocalManifest = LocalFileEngine.generateManifest(task.id, localDir)
-        saveBaseManifest(context, task.id, task.protocol, finalLocalManifest)
+        saveBaseManifestAligned(
+            context, task.id, task.protocol, finalLocalManifest,
+            scanRemoteTimeMap(server, shareName, task.remotePath)
+        )
+        // 同步完成，缓存已无用，清理掉避免长期占用空间
+        clearRemoteCache(context, task.id, task.protocol)
         emit(SyncProgress(statusText = "同步成功！共处理 $total 项变更喵~", isCompleted = true))
     }.flowOn(Dispatchers.IO)
 
@@ -570,8 +632,14 @@ class SyncController(
 
         // 处理完成后刷新 base 与远端清单，避免下次仍判定为异常
         val localManifest = LocalFileEngine.generateManifest(task.id, localDir)
-        saveBaseManifest(context, task.id, task.protocol, localManifest)
-        runCatching { clientFor(server).writeManifest(server, shareName, task.remotePath, localManifest) }
+        val timeMap = scanRemoteTimeMap(server, shareName, task.remotePath)
+        val alignedRemoteManifest = localManifest.copy(
+            files = localManifest.files.map { entry ->
+                timeMap[entry.relativePath]?.let { entry.copy(lastModified = it) } ?: entry
+            }
+        )
+        saveBaseManifestAligned(context, task.id, task.protocol, localManifest, timeMap)
+        runCatching { clientFor(server).writeManifest(server, shareName, task.remotePath, alignedRemoteManifest) }
 
         emit(
             SyncProgress(
@@ -644,8 +712,14 @@ class SyncController(
 
         // 处理后刷新基准与远端清单，让这些文件的状态被正式记录
         val localManifest = LocalFileEngine.generateManifest(task.id, localDir)
-        saveBaseManifest(context, task.id, task.protocol, localManifest)
-        runCatching { clientFor(server).writeManifest(server, shareName, task.remotePath, localManifest) }
+        val streamTimeMap = scanRemoteTimeMap(server, shareName, task.remotePath)
+        val alignedStreamManifest = localManifest.copy(
+            files = localManifest.files.map { entry ->
+                streamTimeMap[entry.relativePath]?.let { entry.copy(lastModified = it) } ?: entry
+            }
+        )
+        saveBaseManifestAligned(context, task.id, task.protocol, localManifest, streamTimeMap)
+        runCatching { clientFor(server).writeManifest(server, shareName, task.remotePath, alignedStreamManifest) }
 
         emit(
             SyncProgress(
@@ -724,10 +798,16 @@ class SyncController(
 
         // 冲突解决后，用当前真实状态刷新 base，避免下次再被判定为冲突
         val localManifest = LocalFileEngine.generateManifest(task.id, localDir)
-        saveBaseManifest(context, task.id, task.protocol, localManifest)
+        val conflictTimeMap = scanRemoteTimeMap(server, shareName, task.remotePath)
+        val alignedConflictManifest = localManifest.copy(
+            files = localManifest.files.map { entry ->
+                conflictTimeMap[entry.relativePath]?.let { entry.copy(lastModified = it) } ?: entry
+            }
+        )
+        saveBaseManifestAligned(context, task.id, task.protocol, localManifest, conflictTimeMap)
         // 同时更新远端清单
         runCatching {
-            clientFor(server).writeManifest(server, shareName, task.remotePath, localManifest)
+            clientFor(server).writeManifest(server, shareName, task.remotePath, alignedConflictManifest)
         }
 
         emit(SyncProgress(statusText = "冲突已解决: $relativePath", isCompleted = true))
@@ -783,12 +863,26 @@ class SyncController(
             }
 
             // 3. 写清单与 base
-            clientFor(server).writeManifest(server, shareName, task.remotePath, localManifest)
-            saveBaseManifest(context, task.id, task.protocol, localManifest)
+            // 刚上传完成，远端时间戳可能已被服务器改写，重新扫描一次以保证 base 与远端同源
+            val rebuildTimeMap = scanRemoteTimeMap(server, shareName, task.remotePath)
+            val alignedRebuildManifest = localManifest.copy(
+                files = localManifest.files.map { entry ->
+                    rebuildTimeMap[entry.relativePath]?.let { entry.copy(lastModified = it) } ?: entry
+                }
+            )
+            clientFor(server).writeManifest(server, shareName, task.remotePath, alignedRebuildManifest)
+            saveBaseManifestAligned(context, task.id, task.protocol, localManifest, rebuildTimeMap)
             emit(SyncProgress(statusText = "已以本地为准重建完成", isCompleted = true))
         } else {
             // 以远端为准：删除本地所有文件，再下载远端全部文件
-            val remoteState = buildRemoteManifest(server, shareName, task.remotePath, task.id)
+            val remoteState = buildRemoteManifest(
+                context = context,
+                server = server,
+                shareName = shareName,
+                remoteTaskFolder = task.remotePath,
+                taskId = task.id,
+                protocol = task.protocol
+            )
             val remoteManifest = remoteState.manifest
 
             // 1. 删除本地多余文件
@@ -817,8 +911,12 @@ class SyncController(
             }
 
             // 3. 写 base
+            // 本地文件刚下载完成，本轮已拿到远端清单，base 直接用远端时间
             val finalManifest = LocalFileEngine.generateManifest(task.id, localDir)
-            saveBaseManifest(context, task.id, task.protocol, finalManifest)
+            saveBaseManifestAligned(
+                context, task.id, task.protocol, finalManifest,
+                remoteManifest.files.associate { it.relativePath to it.lastModified }
+            )
             emit(SyncProgress(statusText = "已以远端为准重建完成", isCompleted = true))
         }
     }.flowOn(Dispatchers.IO)
@@ -841,10 +939,12 @@ class SyncController(
      * @param onProgress 计算 MD5 时的进度回调（可为空）
      */
     suspend fun buildRemoteManifest(
+        context: Context,
         server: RemoteServer,
         shareName: String,
         remoteTaskFolder: String,
         taskId: String,
+        protocol: ProtocolType? = null,
         onProgress: (suspend (String) -> Unit)? = null
     ): RemoteManifestState {
         // 1. 扫描远端真实文件
@@ -858,30 +958,78 @@ class SyncController(
         // 2. 读取 manifest.json 作为 MD5 缓存（读不到不影响正确性）
         val storedManifest = clientFor(server).readManifest(server, shareName, remoteTaskFolder).getOrNull()
         val storedMap = storedManifest?.files?.associateBy { it.relativePath } ?: emptyMap()
+        // 兜底索引：文件名 + 大小 → 记录。仅用于相对路径对不上时避免整文件重下。
+        // 用 "名称|大小" 做键，大小不同则不复用，因此不会把改过的文件误判为未变。
+        val storedByNameSize = storedManifest?.files
+            ?.associateBy { "${it.relativePath.substringAfterLast('/')}|${it.size}" }
+            ?: emptyMap()
 
         // 3. 逐文件确定 MD5
+        //
+        // 判定策略（SMB 与 WebDAV 完全相同，都在这一处处理）：
+        //
+        //   ① json 里没有该文件            → 远端新增：下载到缓存并算 MD5
+        //   ② json 有记录，但 size 不同     → 内容必然变了：下载到缓存并算 MD5
+        //   ③ json 有记录，size 相同        → **直接信任 json 里的 MD5，不下载**
+        //   ④ json 有记录，但 md5 为空/无效 → 下载到缓存并算 MD5
+        //
+        // 为什么完全不用时间戳：远端文件的 mtime 由服务器在接收上传时写入，
+        // 与手机本地时间天然不同源，任何容差都不可靠。
+        // 而「文件字节数完全相同、内容却不同」在游戏存档里属于极低概率事件，
+        // 用户已确认接受这一取舍，换取「正常情况只需读 json、不下载任何文件」的速度。
+        //
+        // 为什么下载时要落缓存：既然为了确认内容已经下载过一次，
+        // 就把文件留在缓存目录。后续 3-Way 判定「需要下载到本地」时直接复用，
+        // 不必再下载第二遍（这正是原先「算完 MD5 又下载一次」的浪费）。
         val entries = mutableListOf<FileEntry>()
         val md5Failures = mutableListOf<String>()
+        var reusedFromJson = 0
+        var downloadedForMd5 = 0
+        // 相对路径 → 已下载好的缓存文件（供后续同步复用）
+        val cachedFiles = mutableMapOf<String, File>()
         for ((relativePath, item) in realFiles) {
-            val cached = storedMap[relativePath]
-            // 复用旧 MD5 的前提：大小一致 **且** 修改时间一致。
-            // 只判断大小是不够的——存档经常“覆盖写且大小不变”，此时大小相同但内容已变，
-            // 若复用旧 MD5 就会漏掉这次远端修改。
-            val canReuseMd5 = cached != null &&
-                cached.size == item.size &&
-                cached.lastModified == item.lastModified
-            val md5 = if (canReuseMd5) {
-                cached!!.md5
+            // 先按相对路径精确匹配；对不上时再按「文件名 + 大小」兜底匹配。
+            // 兜底的原因：WebDAV 服务器返回的 href 与本地/清单里的相对路径
+            // 可能存在细微差异（大小写、层级写法），若因路径细节失配就去下载，
+            // 会表现为「明明没改却总在下载某几个文件」。
+            // 因为兜底键里包含 size，大小不同仍然不会命中，所以不会漏掉真实变更。
+            val stored = storedMap[relativePath]
+                ?: storedByNameSize["${relativePath.substringAfterLast('/')}|${item.size}"]
+            // ③ 唯一不下载的分支：json 有记录、MD5 有效、且大小完全一致
+            val trustJson = stored != null &&
+                stored.size == item.size &&
+                stored.md5.isNotBlank()
+            val md5 = if (trustJson) {
+                reusedFromJson++
+                stored!!.md5
             } else {
-                // 需要下载远端文件流式计算 MD5
-                if (onProgress != null) onProgress("正在校验远端文件: $relativePath")
-                val remotePath = joinRemotePath(remoteTaskFolder, relativePath)
-                computeRemoteFileMd5(server, shareName, remotePath)
-                    ?: run {
-                        // 无法读取该远端文件时，跳过它（不用错误的 MD5 污染结果）
-                        md5Failures.add(relativePath)
-                        continue
+                // ① ② ④：必须下载一次（同时落缓存）
+                if (onProgress != null) {
+                    // 说明为什么这个文件没有被信任，便于定位「明明没改却在下载」的问题
+                    val reason = when {
+                        stored == null -> "远端清单无记录"
+                        stored.size != item.size -> "大小不同 (清单=${stored.size}, 远端=${item.size})"
+                        else -> "清单中 MD5 为空"
                     }
+                    onProgress("正在下载校验远端文件: $relativePath ($reason)")
+                }
+                downloadedForMd5++
+                val remotePath = joinRemotePath(remoteTaskFolder, relativePath)
+                val cacheFile = if (remoteCacheEnabled) {
+                    cacheFileOf(context, taskId, protocol, relativePath)
+                } else {
+                    null
+                }
+                val computed = downloadToCacheAndMd5(server, shareName, remotePath, cacheFile)
+                if (computed == null) {
+                    // 无法读取该远端文件时，跳过它（不用错误的 MD5 污染结果）
+                    md5Failures.add(relativePath)
+                    continue
+                }
+                if (cacheFile != null && cacheFile.exists()) {
+                    cachedFiles[relativePath] = cacheFile
+                }
+                computed
             }
             entries.add(
                 FileEntry(
@@ -902,6 +1050,9 @@ class SyncController(
             hasStoredManifest = storedManifest != null,
             realFileCount = realFiles.size,
             md5FailedFiles = md5Failures,
+            md5ReusedFromJson = reusedFromJson,
+            md5Downloaded = downloadedForMd5,
+            cachedFiles = cachedFiles,
             // 远端 manifest 里记录过、但磁盘上已经不存在的文件。
             // 这说明删除操作「没有经过本 App」，属于外部/人为删除（比如在电脑上删的），
             // 与「A 设备主动删除并推送」有本质区别 —— 后者推送时会同步重写远端 manifest，
@@ -919,6 +1070,16 @@ class SyncController(
         )
     }
 
+    companion object {
+        /**
+         * 是否启用「下载即缓存」。
+         *
+         * 开启后，为校验 MD5 而下载的远端文件会留在 app 缓存目录，
+         * 后续真正同步时可复用、不必二次下载。关闭则退回「只算 MD5 不落盘」。
+         */
+        private const val remoteCacheEnabled = true
+    }
+
     /**
      * 下载远端文件并计算 MD5（不落盘，直接流式计算）
      */
@@ -926,24 +1087,90 @@ class SyncController(
         server: RemoteServer,
         shareName: String,
         remoteFilePath: String
+    ): String? = downloadToCacheAndMd5(server, shareName, remoteFilePath, cacheFile = null)
+
+    /**
+     * 下载远端文件到本地缓存，同时流式计算 MD5。
+     *
+     * 这是「校验即缓存」的核心：既然为了确认内容已经不得不下载一次，
+     * 就把内容留在缓存目录里。这样后续 3-Way 比对判定「需要下载到本地」时，
+     * 直接复用这份缓存即可，**不必再下载第二遍**。
+     *
+     * @param cacheFile 缓存落盘位置；为 null 时只算 MD5 不保留内容
+     * @return 文件 MD5；下载失败返回 null
+     */
+    private suspend fun downloadToCacheAndMd5(
+        server: RemoteServer,
+        shareName: String,
+        remoteFilePath: String,
+        cacheFile: File?
     ): String? {
         return try {
             val digest = java.security.MessageDigest.getInstance("MD5")
+            if (cacheFile != null) {
+                cacheFile.parentFile?.mkdirs()
+            }
+            val fileOut = cacheFile?.outputStream()
             val sink = object : java.io.OutputStream() {
                 override fun write(b: Int) {
                     digest.update(b.toByte())
+                    fileOut?.write(b)
                 }
 
                 override fun write(b: ByteArray, off: Int, len: Int) {
                     digest.update(b, off, len)
+                    fileOut?.write(b, off, len)
                 }
             }
-            val result = clientFor(server).downloadFile(server, shareName, remoteFilePath, sink)
-            if (result.isFailure) return null
+            val result = try {
+                clientFor(server).downloadFile(server, shareName, remoteFilePath, sink)
+            } finally {
+                runCatching { fileOut?.flush() }
+                runCatching { fileOut?.close() }
+            }
+            if (result.isFailure) {
+                // 下载失败时不要留下半个文件，否则会被误当成可复用的缓存
+                cacheFile?.delete()
+                return null
+            }
             digest.digest().joinToString("") { "%02x".format(it) }
         } catch (e: Exception) {
+            runCatching { cacheFile?.delete() }
             null
         }
+    }
+
+    // ==================== 远端内容缓存 ====================
+
+    /**
+     * 远端文件缓存目录。
+     *
+     * 结构：cacheDir/remote_cache/<协议>_<taskId>/<相对路径>
+     * 按「协议 + 任务」隔离，避免同名 SMB / WebDAV 映射互相覆盖。
+     */
+    private fun cacheDirFor(context: Context, taskId: String, protocol: ProtocolType?): File =
+        File(context.cacheDir, "remote_cache/${baseFileKey(taskId, protocol)}")
+
+    /**
+     * 取得某个远端文件在缓存中的落盘位置。
+     * 相对路径可能带子目录，这里保留目录层级（mkdirs 在写入时处理）。
+     */
+    private fun cacheFileOf(
+        context: Context,
+        taskId: String,
+        protocol: ProtocolType?,
+        relativePath: String
+    ): File {
+        // 防止相对路径里的 ".." 逃出缓存目录
+        val safe = relativePath.replace('\\', '/').split('/').filter { it.isNotBlank() && it != ".." && it != "." }
+        var f = cacheDirFor(context, taskId, protocol)
+        for (seg in safe) f = File(f, seg)
+        return f
+    }
+
+    /** 清理某个任务的远端缓存（同步流程结束后调用） */
+    fun clearRemoteCache(context: Context, taskId: String, protocol: ProtocolType?) {
+        runCatching { cacheDirFor(context, taskId, protocol).deleteRecursively() }
     }
 
     /**
@@ -972,6 +1199,57 @@ class SyncController(
             else -> "smb"
         }
         return "${p}_$taskId"
+    }
+
+    /**
+     * 保存 base 快照，并把时间戳对齐成「远端时间」。
+     *
+     * 为什么必须对齐：
+     * - 远端清单里存的是**远端文件**的 lastModified（WebDAV = 服务器 getlastmodified，
+     *   只有秒级精度；SMB = 共享端文件时间）
+     * - 而本地生成的清单存的是**本地文件**的 lastModified
+     *
+     * 两者本身就不是同一个时钟，差值取决于网络存储如何设置文件时间，可能有几十秒甚至几分钟。
+     * 如果 base 直接存本地时间，下次刷新时拿「远端时间」去和「base 里的本地时间」比较，
+     * 就会永远判定「远端有变更」，即使用户什么都没改 —— 这正是
+     * 「上传后退出重进，提示文件有变更」的根因。
+     *
+     * @param remoteTimeMap 相对路径 → 远端真实时间戳；缺失的条目不覆盖
+     */
+    private fun saveBaseManifestAligned(
+        context: Context,
+        taskId: String,
+        protocol: ProtocolType?,
+        localManifest: Manifest,
+        remoteTimeMap: Map<String, Long>
+    ) {
+        val aligned = if (remoteTimeMap.isEmpty()) {
+            localManifest
+        } else {
+            localManifest.copy(
+                files = localManifest.files.map { entry ->
+                    remoteTimeMap[entry.relativePath]?.let { entry.copy(lastModified = it) } ?: entry
+                }
+            )
+        }
+        saveBaseManifest(context, taskId, protocol, aligned)
+    }
+
+    /**
+     * 轻量扫描远端，只取每个文件的真实时间戳（不下载文件内容）。
+     * 失败时返回空 Map，调用方应退化为使用本地时间。
+     */
+    private suspend fun scanRemoteTimeMap(
+        server: RemoteServer,
+        shareName: String,
+        remoteTaskFolder: String
+    ): Map<String, Long> = try {
+        clientFor(server).scanRemoteTree(server, shareName, remoteTaskFolder)
+            .getOrNull()
+            ?.mapValues { it.value.lastModified }
+            ?: emptyMap()
+    } catch (_: Exception) {
+        emptyMap()
     }
 
     fun loadBaseManifest(context: Context, taskId: String, protocol: ProtocolType? = null): Manifest? {

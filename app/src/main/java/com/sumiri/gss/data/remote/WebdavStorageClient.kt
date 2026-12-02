@@ -44,6 +44,14 @@ class WebdavStorageClient(private val gson: Gson = Gson()) : StorageClient {
 
         private const val TIMEOUT_SECONDS = 30L
 
+        /** getlastmodified 的备用日期格式（部分服务器不返回标准 RFC-1123） */
+        private val EXTRA_DATE_PATTERNS = listOf(
+            DateTimeFormatter.ofPattern("EEEE, dd-MMM-yy HH:mm:ss zzz", java.util.Locale.US),
+            DateTimeFormatter.ofPattern("EEE MMM d HH:mm:ss yyyy", java.util.Locale.US),
+            DateTimeFormatter.ISO_OFFSET_DATE_TIME,
+            DateTimeFormatter.ISO_LOCAL_DATE_TIME
+        )
+
         private val XML_MEDIA_TYPE = "application/xml; charset=utf-8".toMediaType()
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
         private val OCTET_MEDIA_TYPE = "application/octet-stream".toMediaType()
@@ -178,13 +186,38 @@ class WebdavStorageClient(private val gson: Gson = Gson()) : StorageClient {
         for (entry in entries) {
             val fullPath = cleanPath(entry.path)
             if (fullPath == rootFullPath) continue
-            val relative = fullPath.removePrefix(rootFullPath).trimStart('/')
+            val relative = relativizePath(fullPath, rootFullPath) ?: continue
             if (relative.isEmpty()) continue
             if (entry.isDirectory) continue
             if (relative == MANIFEST_FILE_NAME) continue
             result[relative] = entry.toRemoteFileItem("")
         }
         return result
+    }
+
+    /**
+     * 把服务器返回的完整路径 `fullPath` 转成相对 `rootPath` 的路径。
+     *
+     * 为什么不能直接用 `removePrefix`：
+     * `cleanPath` 会去掉首尾斜杠，于是 `rootPath = "saves/game1"` 时，
+     * `"saves/game10/slot.sav".removePrefix("saves/game1")` 会得到 `"0/slot.sav"`——
+     * 前缀被错误地拦腰截断，相对路径完全错位，表现为「只有部分文件匹配不上、
+     * 被反复下载校验」。
+     *
+     * 这里改为按路径段比较：必须以 `rootPath + "/"` 作为完整前缀，
+     * 或整串恰好等于 `rootPath`。不满足时返回 null（该条目不属于本任务目录）。
+     *
+     * @return 相对路径；不属于该根目录时返回 null
+     */
+    private fun relativizePath(fullPath: String, rootPath: String): String? {
+        if (rootPath.isEmpty()) return fullPath.trimStart('/')
+        if (fullPath == rootPath) return ""
+        val prefix = "$rootPath/"
+        return if (fullPath.startsWith(prefix)) {
+            fullPath.removePrefix(prefix)
+        } else {
+            null
+        }
     }
 
     /**
@@ -218,7 +251,7 @@ class WebdavStorageClient(private val gson: Gson = Gson()) : StorageClient {
             for (entry in entries) {
                 val fullPath = cleanPath(entry.path)
                 if (fullPath == currentSelfPath) continue
-                val relative = fullPath.removePrefix(rootFullPath).trimStart('/')
+                val relative = relativizePath(fullPath, rootFullPath) ?: continue
                 if (relative.isEmpty()) continue
 
                 if (entry.isDirectory) {
@@ -465,7 +498,10 @@ class WebdavStorageClient(private val gson: Gson = Gson()) : StorageClient {
                         "href" -> if (inResponse) href = parser.nextText().trim()
                         "collection" -> if (inResponse) isDir = true
                         "getcontentlength" -> if (inResponse) {
-                            size = parser.nextText().trim().toLongOrNull() ?: 0L
+                            // 解析失败时保留 -1（未知），而不是 0：
+                            // 若误记成 0，所有文件的大小都会与清单不符，
+                            // 导致「每次都全量下载校验」；用 -1 可以让上层明确知道「大小未知」。
+                            size = parser.nextText().trim().toLongOrNull() ?: -1L
                         }
                         "getlastmodified" -> if (inResponse) {
                             lastModified = parseHttpDate(parser.nextText().trim())
@@ -495,10 +531,37 @@ class WebdavStorageClient(private val gson: Gson = Gson()) : StorageClient {
         return result
     }
 
-    private fun parseHttpDate(raw: String): Long = try {
-        ZonedDateTime.parse(raw, DateTimeFormatter.RFC_1123_DATE_TIME).toInstant().toEpochMilli()
-    } catch (_: Exception) {
-        0L
+    /**
+     * 解析 WebDAV 的 getlastmodified（RFC-1123 日期）。
+     *
+     * 注意：解析失败返回 0 会让该文件的时间戳变成「1970」，
+     * 与 manifest 中缓存的时间戳永远对不上，导致每次状态检查都整文件下载。
+     * 因此这里尽量宽松地尝试多种常见格式，全部失败才返回 0。
+     */
+    private fun parseHttpDate(raw: String): Long {
+        if (raw.isBlank()) return 0L
+        // 1. 标准 RFC-1123（服务器普遍使用，如 "Wed, 21 Oct 2015 07:28:00 GMT"）
+        try {
+            return ZonedDateTime.parse(raw, DateTimeFormatter.RFC_1123_DATE_TIME)
+                .toInstant().toEpochMilli()
+        } catch (_: Exception) {
+            // 继续尝试其它格式
+        }
+        // 2. 部分服务器返回 RFC-1123 的宽松变体（星期/年月日顺序或时区名不同）
+        for (pattern in EXTRA_DATE_PATTERNS) {
+            try {
+                return java.time.LocalDateTime.parse(raw, pattern)
+                    .atZone(java.time.ZoneOffset.UTC).toInstant().toEpochMilli()
+            } catch (_: Exception) {
+                // 继续尝试下一个
+            }
+            try {
+                return java.time.OffsetDateTime.parse(raw, pattern).toInstant().toEpochMilli()
+            } catch (_: Exception) {
+                // 继续尝试下一个
+            }
+        }
+        return 0L
     }
 
     // ==================== OkHttp 基础 ====================

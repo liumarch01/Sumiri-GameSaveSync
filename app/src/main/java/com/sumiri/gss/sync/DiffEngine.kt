@@ -269,8 +269,12 @@ object DiffEngine {
                         Unit
                     } else if (relativePath in remotelyDeletedOutsideApp) {
                         // 远端 manifest 里还记着它，但磁盘上没了 → 绕过 App 的外部删除，
-                        // 可能是电脑上误删，需要用户确认，不能直接删本地
-                        Unit
+                        // 可能是电脑上误删，需要用户确认，不能直接删本地。
+                        //
+                        // 必须把它加入 remoteOnlyDeletedFiles（与推送侧第 167 行保持一致），
+                        // 否则同步路径会静默跳过：既不删本地、也不弹窗，
+                        // 表现为「点同步什么都不发生」。
+                        remoteOnlyDeletedFiles.add(localFile)
                     } else {
                         // 远端 manifest 已不包含它 → 这是另一台设备正常的「同步删除」
                         pullDeleteLocal.add(baseFile)
