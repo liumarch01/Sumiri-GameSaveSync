@@ -626,8 +626,14 @@ fun HomeScreen(
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         // 全选所有任务
+                        // 未选中时与任务卡片同用 surfaceContainerLowest，
+                        // 比对话框底色略深（深色模式下略亮），列表项能清晰区分开
                         Surface(
-                            color = if (isSyncAllMode) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+                            color = if (isSyncAllMode) {
+                                MaterialTheme.colorScheme.primaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainerLowest
+                            },
                             shape = MaterialTheme.shapes.small,
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -649,7 +655,14 @@ fun HomeScreen(
                             val isSelected = !isSyncAllMode && taskUniqueKey(task) == currentTask?.let { taskUniqueKey(it) }
                             Box(modifier = Modifier.fillMaxWidth()) {
                                 Surface(
-                                    color = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
+                                    // 未选中：surfaceContainerLowest，
+                                    // 比对话框底色略深（深色模式下略亮），让每张任务卡片有清晰边界。
+                                    // 选中：primaryContainer 高亮。
+                                    color = if (isSelected) {
+                                        MaterialTheme.colorScheme.primaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceContainerLowest
+                                    },
                                     shape = MaterialTheme.shapes.small,
                                     modifier = Modifier
                                         .fillMaxWidth()

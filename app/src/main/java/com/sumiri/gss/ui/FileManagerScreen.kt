@@ -12,20 +12,29 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.filled.Android
+import androidx.compose.material.icons.filled.AudioFile
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Folder
-import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
+import androidx.compose.material.icons.filled.FolderZip
+import androidx.compose.material.icons.filled.Photo
+import androidx.compose.material.icons.filled.VideoFile
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.material3.*
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -36,8 +45,14 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextMeasurer
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
@@ -245,6 +260,12 @@ fun FileManagerScreen(
                 }
             }
 
+            // 路径条与顶部标题栏颜色接近，用一条细分割线明确划开（不改动任何配色）
+            HorizontalDivider(
+                thickness = 1.dp,
+                color = MaterialTheme.colorScheme.outlineVariant
+            )
+
             // 28dp 超紧凑单栏合并路径条（跟随当前激活窗口）
             Surface(
                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -258,6 +279,18 @@ fun FileManagerScreen(
                         .padding(horizontal = 6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    // 路径滚动状态在这里统一声明（不放进 if/else 分支内），
+                    // 否则切换左右面板时 Compose 会把它当成不同的调用点而重建，
+                    // 导致滚动位置意外重置。
+                    val pathScroll = rememberScrollState()
+                    // 当前显示哪条路径，用于路径变化后自动滚到末尾
+                    val shownPath = if (activePane == 0) currentLocalDir.absolutePath else currentRemotePath
+                    LaunchedEffect(shownPath) {
+                        // 等一帧拿到最新的 maxValue 再滚，否则首次进入时 maxValue 还是 0
+                        withFrameNanos { }
+                        pathScroll.scrollTo(pathScroll.maxValue)
+                    }
+
                     if (activePane == 0) {
                         if (currentLocalDir.parentFile != null && currentLocalDir != rootDir) {
                             TextButton(
@@ -270,13 +303,17 @@ fun FileManagerScreen(
                                 Text(stringResource(R.string.fm_back), style = MaterialTheme.typography.labelSmall) // 返回
                             }
                         }
+                        // 路径完整显示、可横向滑动；默认停在末尾（最外层文件夹在左，当前文件夹在右），
+                        // 向左拖动可回看前面的层级
                         Text(
                             text = stringResource(R.string.fm_local_path_prefix) + currentLocalDir.absolutePath, // 本地路径: 
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.primary,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
+                            softWrap = false,
+                            modifier = Modifier
+                                .weight(1f)
+                                .horizontalScroll(pathScroll)
                         )
                     } else {
                         if (currentRemotePath.isNotBlank()) {
@@ -297,13 +334,16 @@ fun FileManagerScreen(
                         // 协议标签：让用户一眼看出右侧浏览的是 SMB 还是 WebDAV
                         ProtocolBadge(protocol = server.protocol)
                         Spacer(modifier = Modifier.width(4.dp))
+                        // 远端路径同样完整显示、可横向滑动，默认停在末尾
                         Text(
                             text = stringResource(R.string.fm_remote_path_prefix) + currentRemotePath, // 远端路径: /
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.primary,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
+                            softWrap = false,
+                            modifier = Modifier
+                                .weight(1f)
+                                .horizontalScroll(pathScroll)
                         )
                     }
                 }
@@ -375,7 +415,11 @@ fun FileManagerScreen(
                                 )
                             }
                         },
-                    color = if (isLeftActive) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.surfaceContainerLowest
+                    // 激活的面板用亮一级的 surfaceBright，未激活的用 surfaceDim，
+                    // 形成「当前操作的这一侧更亮、另一侧更暗」的层次。
+                    // 之前写反了：激活用 surface、未激活用 surfaceContainerLowest，
+                    // 导致未激活的一侧反而更亮，激活状态看不出来。
+                    color = if (isLeftActive) MaterialTheme.colorScheme.surfaceBright else MaterialTheme.colorScheme.surfaceDim
                 ) {
                     FilePaneListView(
                         items = localFiles,
@@ -494,7 +538,8 @@ fun FileManagerScreen(
                                 )
                             }
                         },
-                    color = if (isRightActive) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.surfaceContainerLowest
+                    // 同左侧：激活亮、未激活暗
+                    color = if (isRightActive) MaterialTheme.colorScheme.surfaceBright else MaterialTheme.colorScheme.surfaceDim
                 ) {
                     when {
                         server.baseUrl.isBlank() -> {
@@ -782,6 +827,10 @@ private fun FilePaneListView(
     isRefreshing: Boolean = false,
     onRefresh: () -> Unit = {}
 ) {
+    // 用于按真实宽度测量文件名的工具（见下方 fitFileName）
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+
     PullToRefreshBox(
         isRefreshing = isRefreshing,
         onRefresh = onRefresh,
@@ -823,19 +872,41 @@ private fun FilePaneListView(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Icon(
-                                imageVector = if (item.isDirectory) Icons.Default.Folder else Icons.AutoMirrored.Filled.InsertDriveFile,
+                                imageVector = fileIconFor(item),
                                 contentDescription = null,
                                 modifier = Modifier.size(18.dp),
-                                tint = if (item.isDirectory) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
+                                tint = if (item.isDirectory) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = item.name,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
+                                // 中段省略保留扩展名，按「真实测量宽度」决定截多长。
+                                //
+                                // 为什么不能靠估算字符数：中英文、数字、标点的宽度差异很大
+                                // （如 "图标背景.png" 和 "ic_launcher.png" 同字符数但宽度差一倍），
+                                // 一旦估算偏小就会超宽，Text 的 Ellipsis 会把结尾的扩展名再截一刀，
+                                // 显示成 "xxx…p..."。
+                                //
+                                // 这里用 rememberTextMeasurer 对候选字符串做真实测量，
+                                // 二分找出最长的、宽度放得下的「主干…扩展名」形式。
+                                BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                                    val style = MaterialTheme.typography.bodyMedium
+                                    val wide = maxWidth
+                                    val fitted = remember(item.name, wide, style) {
+                                        fitFileName(
+                                            name = item.name,
+                                            maxWidthDp = wide.value,
+                                            style = style,
+                                            measurer = measurer,
+                                            density = density
+                                        )
+                                    }
+                                    Text(
+                                        text = fitted,
+                                        style = style,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Clip
+                                    )
+                                }
                                 if (!item.isDirectory) {
                                     Text(
                                         text = formatFileSize(item.size),
@@ -1016,4 +1087,113 @@ private fun CreateTaskDialog(
             }
         }
     )
+}
+
+/**
+ * 把文件名裁成「主干…扩展名」的形式，且保证**真实渲染宽度**不超过 [maxWidthDp]。
+ *
+ * 为什么必须真实测量而不能按字符数估算：
+ * 中文、英文、数字、标点的宽度差异很大——「图标背景.png」（8 字符）比
+ * 「ic_launcher.png」（15 字符）还宽。任何按「字符数 × 平均宽度」的估算
+ * 都会在某些文件名上偏小，导致超宽被 Compose 的 Ellipsis 二次截断，
+ * 把结尾的扩展名切掉，显示成 "xxxxxx…p..."。
+ *
+ * 做法：
+ * 1. 先量完整文件名，放得下就直接返回；
+ * 2. 否则拆出扩展名，对「主干前缀 + … + 扩展名」二分查找最长的可放下形式；
+ * 3. 主干连 1 个字符都放不下时，退化为「…扩展名」。
+ *
+ * @param measurer 由 rememberTextMeasurer() 提供，布局阶段可用
+ * @param maxWidthDp 这一列可用的宽度（dp）
+ */
+private fun fitFileName(
+    name: String,
+    maxWidthDp: Float,
+    style: TextStyle,
+    measurer: TextMeasurer,
+    density: Density
+): String {
+    val maxWidthPx = with(density) { maxWidthDp.dp.toPx() }
+
+    fun widthOf(text: String): Int = measurer.measure(
+        text = AnnotatedString(text),
+        style = style,
+        maxLines = 1,
+        softWrap = false
+    ).size.width
+
+    // 放得下就用原名，不做任何处理
+    if (widthOf(name) <= maxWidthPx) return name
+
+    // 找扩展名：最后一个点，且不能在开头或结尾
+    val dot = name.lastIndexOf('.')
+    if (dot <= 0 || dot == name.length - 1) {
+        // 目录等没有扩展名的，直接按宽度做尾部省略走 Text 的 Clip，
+        // 这里返回原名，由调用方的 overflow 处理
+        return name
+    }
+
+    val ext = name.substring(dot + 1)
+    val base = name.substring(0, dot)
+    val suffix = "…" + ext
+
+    // 二分：找最大的 k，使 base.take(k) + suffix 放得下
+    var lo = 0
+    var hi = base.length
+    var best = 0
+    while (lo <= hi) {
+        val mid = (lo + hi) ushr 1
+        if (widthOf(base.take(mid) + suffix) <= maxWidthPx) {
+            best = mid
+            lo = mid + 1
+        } else {
+            hi = mid - 1
+        }
+    }
+    return if (best <= 0) suffix else base.take(best) + suffix
+}
+
+/**
+ * 根据文件名扩展名自动匹配文件图标：
+ * - 文件夹: Folder
+ * - 视频: VideoFile (video_file_24)
+ * - 图片: Photo (photo_24)
+ * - 音乐: AudioFile (audio_file_24)
+ * - 安装包: Android (apk_document_24)
+ * - 压缩包: FolderZip (folder_zip_24)
+ * - 文档: Description (description_24)
+ * - 其他/未配备: InsertDriveFile (draft_24)
+ */
+private fun fileIconFor(item: RemoteFileItem): ImageVector {
+    if (item.isDirectory) return Icons.Default.Folder
+
+    val extension = item.name.substringAfterLast('.', "").lowercase()
+    return when (extension) {
+        // 视频文件 (video_file_24)
+        "mp4", "mkv", "avi", "mov", "wmv", "flv", "webm", "m4v", "3gp", "ts" ->
+            Icons.Default.VideoFile
+
+        // 图片文件 (photo_24)
+        "jpg", "jpeg", "png", "gif", "webp", "bmp", "svg", "ico", "heic", "tiff" ->
+            Icons.Default.Photo
+
+        // 音乐 / 音频文件 (audio_file_24)
+        "mp3", "flac", "wav", "aac", "ogg", "m4a", "wma", "opus", "mid" ->
+            Icons.Default.AudioFile
+
+        // 安装包文件 (apk_document_24)
+        "apk", "xapk", "apks", "aab" ->
+            Icons.Default.Android
+
+        // 压缩包文件 (folder_zip_24)
+        "zip", "7z", "rar", "tar", "gz", "bz2", "xz", "iso", "tgz" ->
+            Icons.Default.FolderZip
+
+        // 文档文件 (description_24: Word, Excel, PPT, PDF, TXT 等)
+        "doc", "docx", "xls", "xlsx", "ppt", "pptx", "pdf", "txt", "csv", "md", "json", "xml", "log", "rtf", "html", "htm" ->
+            Icons.Default.Description
+
+        // 兜底默认文件 (draft_24)
+        else -> Icons.AutoMirrored.Filled.InsertDriveFile
+    }
 }

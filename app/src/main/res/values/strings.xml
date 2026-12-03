@@ -48,7 +48,7 @@
     <string name="btn_push">推送</string>
     <string name="btn_sync">同步</string>
     <!-- 同步实时日志区 -->
-    <string name="home_sync_log_title">同步实时日志</string>
+    <string name="home_sync_log_title">同步实时日志：</string>
     <string name="home_push_progress">正在推送 (%1$d/%2$d): Task %3$s...</string>
     <string name="home_push_failed">任务 %1$s 推送失败: %2$s</string>
     <string name="home_pull_progress">正在拉取 (%1$d/%2$d): Task %3$s...</string>

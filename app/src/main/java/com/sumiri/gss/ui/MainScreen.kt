@@ -94,7 +94,14 @@ fun MainScreen(
     GameSSTheme(darkTheme = isDarkTheme) {
         Scaffold(
             topBar = {
+                // 顶栏底色与底部 Tab 栏保持一致，都用 surfaceContainer，
+                // 形成「上下两个栏同色、中间的页面内容区另色」的结构。
+                // 若不给 colors，TopAppBar 会回退到 surface，与主页的任务卡片撞色。
                 TopAppBar(
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                        titleContentColor = MaterialTheme.colorScheme.onSurface
+                    ),
                     title = {
                         // 顶栏用 title_*，与底栏 Tab 的 tab_* 分开，可各自独立改名
                         Text(
@@ -128,7 +135,10 @@ fun MainScreen(
                 )
             },
             bottomBar = {
-                NavigationBar {
+                // 与顶部标题栏同色（surfaceContainer），两者始终一致
+                NavigationBar(
+                    containerColor = MaterialTheme.colorScheme.surfaceContainer
+                ) {
                     NavigationBarItem(
                         selected = selectedTab == 0,
                         onClick = { selectedTab = 0 },
