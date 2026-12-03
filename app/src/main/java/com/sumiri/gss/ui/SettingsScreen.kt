@@ -82,8 +82,9 @@ fun SettingsScreen(
     var isTestError by remember { mutableStateOf(false) } // 测试结果是否为失败（用于决定文字颜色）
     var isTesting by remember { mutableStateOf(false) }
 
-    var showThemeDialog by remember { mutableStateOf(false) }
-    var showLanguageDialog by remember { mutableStateOf(false) }
+    // 主题外观 / 系统语言统一使用下拉菜单（与 WebDAV 预设地址一致的交互）
+    var showThemeMenu by remember { mutableStateOf(false) }
+    var showLanguageMenu by remember { mutableStateOf(false) }
     var showAboutDialog by remember { mutableStateOf(false) }
 
     // 使用指南 WebView 弹窗状态
@@ -117,7 +118,7 @@ fun SettingsScreen(
             .fillMaxSize()
             .verticalScroll(scrollState)
             .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         // 顶部协议切换标题 (点击触发弹窗)
         Row(
@@ -411,6 +412,9 @@ fun SettingsScreen(
             colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.background)
         )
 
+        // 主题外观 / 系统语言 —— 两项统一使用「下拉菜单」交互。
+        // 整行可点击（点击后由箭头所在位置弹出菜单），不再只限制在右侧箭头上。
+        // 箭头用普通 Icon 而不是 IconButton，避免同一区域出现两个竞争的手势。
         ListItem(
             headlineContent = { Text(stringResource(R.string.settings_theme_title)) }, // 主题外观
             supportingContent = {
@@ -422,8 +426,30 @@ fun SettingsScreen(
                     }
                 )
             },
+            trailingContent = {
+                Box {
+                    Icon(
+                        imageVector = Icons.Default.ArrowDropDown,
+                        contentDescription = stringResource(R.string.settings_theme_dialog_title) // 选择主题外观
+                    )
+                    DropdownMenu(
+                        expanded = showThemeMenu,
+                        onDismissRequest = { showThemeMenu = false }
+                    ) {
+                        THEME_MODES.forEach { (mode, labelRes) ->
+                            DropdownMenuItem(
+                                text = { Text(stringResource(labelRes)) },
+                                onClick = {
+                                    onThemeModeChanged(mode)
+                                    showThemeMenu = false
+                                }
+                            )
+                        }
+                    }
+                }
+            },
             modifier = Modifier
-                .clickable { showThemeDialog = true }
+                .clickable { showThemeMenu = true }
                 .fillMaxWidth(),
             colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.background)
         )
@@ -439,8 +465,33 @@ fun SettingsScreen(
                     }
                 )
             },
+            trailingContent = {
+                Box {
+                    Icon(
+                        imageVector = Icons.Default.ArrowDropDown,
+                        contentDescription = stringResource(R.string.settings_language_dialog_title) // 选择系统语言
+                    )
+                    DropdownMenu(
+                        expanded = showLanguageMenu,
+                        onDismissRequest = { showLanguageMenu = false }
+                    ) {
+                        LANGUAGES.forEach { (code, labelRes) ->
+                            DropdownMenuItem(
+                                text = { Text(stringResource(labelRes)) },
+                                onClick = {
+                                    // 语言切换需要走 AppCompatDelegate 重建 Activity，
+                                    // 这里交给上层回调处理，本页只负责发出选择
+                                    onLanguageChanged(code)
+                                    currentLanguage = code
+                                    showLanguageMenu = false
+                                }
+                            )
+                        }
+                    }
+                }
+            },
             modifier = Modifier
-                .clickable { showLanguageDialog = true }
+                .clickable { showLanguageMenu = true }
                 .fillMaxWidth(),
             colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.background)
         )
@@ -520,130 +571,6 @@ fun SettingsScreen(
             },
             confirmButton = {
                 TextButton(onClick = { showProtocolDialog = false }) {
-                    Text(stringResource(R.string.common_cancel)) // 取消
-                }
-            }
-        )
-    }
-
-    // 主题切换弹窗
-    if (showThemeDialog) {
-        AlertDialog(
-            onDismissRequest = { showThemeDialog = false },
-            title = { Text(stringResource(R.string.settings_theme_dialog_title)) }, // 选择主题外观
-            text = {
-                Column {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable {
-                                onThemeModeChanged("SYSTEM")
-                                showThemeDialog = false
-                            }
-                            .padding(vertical = 12.dp)
-                    ) {
-                        RadioButton(selected = themeMode == "SYSTEM", onClick = null)
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Text(stringResource(R.string.settings_theme_system)) // 跟随系统
-                    }
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable {
-                                onThemeModeChanged("LIGHT")
-                                showThemeDialog = false
-                            }
-                            .padding(vertical = 12.dp)
-                    ) {
-                        RadioButton(selected = themeMode == "LIGHT", onClick = null)
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Text(stringResource(R.string.settings_theme_light)) // 浅色模式
-                    }
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable {
-                                onThemeModeChanged("DARK")
-                                showThemeDialog = false
-                            }
-                            .padding(vertical = 12.dp)
-                    ) {
-                        RadioButton(selected = themeMode == "DARK", onClick = null)
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Text(stringResource(R.string.settings_theme_dark)) // 深色模式
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showThemeDialog = false }) {
-                    Text(stringResource(R.string.common_cancel)) // 取消
-                }
-            }
-        )
-    }
-
-    // 系统语言选择弹窗
-    if (showLanguageDialog) {
-        AlertDialog(
-            onDismissRequest = { showLanguageDialog = false },
-            title = { Text(stringResource(R.string.settings_language_dialog_title)) }, // 选择系统语言
-            text = {
-                Column {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable {
-                                currentLanguage = "ZH"
-                                prefsManager.setAppLanguage("ZH")
-                                onLanguageChanged("ZH")
-                                updateAppLanguage("ZH")
-                                showLanguageDialog = false
-                            }
-                            .padding(vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        RadioButton(selected = currentLanguage == "ZH", onClick = null)
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Text(stringResource(R.string.lang_chinese))
-                    }
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable {
-                                currentLanguage = "EN"
-                                prefsManager.setAppLanguage("EN")
-                                onLanguageChanged("EN")
-                                updateAppLanguage("EN")
-                                showLanguageDialog = false
-                            }
-                            .padding(vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        RadioButton(selected = currentLanguage == "EN", onClick = null)
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Text(stringResource(R.string.lang_english))
-                    }
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable {
-                                currentLanguage = "JA"
-                                prefsManager.setAppLanguage("JA")
-                                onLanguageChanged("JA")
-                                updateAppLanguage("JA")
-                                showLanguageDialog = false
-                            }
-                            .padding(vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        RadioButton(selected = currentLanguage == "JA", onClick = null)
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Text(stringResource(R.string.lang_japanese))
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showLanguageDialog = false }) {
                     Text(stringResource(R.string.common_cancel)) // 取消
                 }
             }
@@ -894,3 +821,24 @@ private suspend fun checkGithubRelease(context: android.content.Context): Update
         UpdateStatus.Error(res.getString(R.string.update_failed, reason))
     }
 }
+
+// ==================== 设置项选项表 ====================
+
+/**
+ * 主题外观可选值：mode 值 → 显示名资源。
+ *
+ * 用静态列表而不是在 UI 里手写多份 DropdownMenuItem，
+ * 保证「显示顺序」和「取值」集中在一处，新增选项只需改这个列表。
+ */
+private val THEME_MODES: List<Pair<String, Int>> = listOf(
+    "SYSTEM" to R.string.settings_theme_system, // 跟随系统
+    "LIGHT" to R.string.settings_theme_light, // 浅色模式
+    "DARK" to R.string.settings_theme_dark // 深色模式
+)
+
+/** 系统语言可选值：语言代码 → 显示名资源 */
+private val LANGUAGES: List<Pair<String, Int>> = listOf(
+    "ZH" to R.string.lang_chinese, // 简体中文
+    "EN" to R.string.lang_english, // English
+    "JA" to R.string.lang_japanese // 日本語
+)
