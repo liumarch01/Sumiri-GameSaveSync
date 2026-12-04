@@ -1,9 +1,13 @@
 <resources><!-- 中文翻译(请agent阅读末尾的注意事项) -->
-    <!-- ══════════════ [1] 应用信息 ══════════════ -->
+    <!-- ══════════════════════════════════════════════════════════════ -->
+    <!-- [1] 应用信息                                                    -->
+    <!-- ══════════════════════════════════════════════════════════════ -->
     <string name="app_name">GameSS</string>
     <string name="app_full_name">GameSaveSync (GameSS)</string>
 
-    <!-- ══════════════ [2] 底部 Tab / 顶栏标题 ══════════════ -->
+    <!-- ══════════════════════════════════════════════════════════════ -->
+    <!-- [2] 底部 Tab / 顶栏标题                                         -->
+    <!-- ══════════════════════════════════════════════════════════════ -->
     <!-- 底部导航栏 -->
     <string name="tab_home">主页</string>
     <string name="tab_file_manager">文件管理</string>
@@ -12,29 +16,26 @@
     <string name="title_home">GameSS主页</string>
     <string name="title_file_manager">文件管理&amp;映射</string>
     <string name="title_settings">系统设置</string>
+    <!-- 顶栏操作按钮与重置弹窗 -->
+    <string name="main_action_add_mapping">添加映射</string>
+    <string name="main_action_reset">重置</string>
+    <string name="main_dialog_reset_config_title">重置配置</string>
+    <string name="main_dialog_reset_config_message">确定要清除保存的所有服务器与映射配置吗？此操作无法撤销！</string>
+    <string name="main_dialog_reset_confirm">确定重置</string>
 
-    <!-- ══════════════ [3] 通用按钮 ══════════════ -->
+    <!-- ══════════════════════════════════════════════════════════════ -->
+    <!-- [3] 通用按钮                                                    -->
+    <!-- ══════════════════════════════════════════════════════════════ -->
     <string name="common_cancel">取消</string>
     <string name="common_confirm">确定</string>
     <string name="common_close">关闭</string>
     <string name="common_delete">删除</string>
     <string name="common_rename">重命名</string>
 
-    <!-- ══════════════ [4] 主页 - 状态检测提示 ══════════════ -->
-    <string name="tip_no_rules">当前无任何规则，请先在【文件管理】中添加映射</string>
-    <string name="tip_no_ip">请先在【设置】中配置远端存储 IP 地址</string>
-    <string name="tip_testing_conn">正在测试远端存储连通性...</string>
-    <string name="tip_scanning_remote">正在扫描远端文件...</string>
-    <string name="tip_conn_failed">无法连接至远端存储服务: %1$s</string>
-    <string name="tip_both_changed">检测到本地与远端均有变动，请按需选择【推送】或【同步】</string>
-    <string name="tip_remote_changed">检测到远端有更新的存档变更 (%1$d 项)，建议执行【同步】</string>
-    <string name="tip_local_changed">检测到本地有未推送的最新存档 (%1$d 项)，建议执行【推送】</string>
-    <string name="tip_fully_synced">本地与远端存档完全同步~已是最新版本！</string>
-    <string name="tip_all_tasks_mode">当前模式：全选所有任务</string>
-    <string name="connection_failed_unknown">无法连接</string>
-    <string name="log_ready">准备就绪！可在【文件管理&amp;映射】中添加更多游戏存档映射喵~</string>
-
-    <!-- ══════════════ [5] 主页 - 任务卡片与操作按钮 ══════════════ -->
+    <!-- ══════════════════════════════════════════════════════════════ -->
+    <!-- [4] 主页                                                        -->
+    <!-- ══════════════════════════════════════════════════════════════ -->
+    <!-- ══ 4.1 当前任务卡片 ══ -->
     <string name="home_current_task_label">同步任务管理</string>
     <string name="home_no_rules_title">当前无任何映射规则</string>
     <string name="home_no_rules_hint">请先在【文件管理&amp;映射】中添加规则</string>
@@ -43,19 +44,32 @@
     <string name="home_task_local_prefix">本地目录: </string>
     <string name="home_task_remote_prefix">远端目录: </string>
     <string name="home_switch_task">切换任务</string>
+
+    <!-- ══ 4.2 状态检测提示 ══ -->
     <string name="home_refresh_status">重新检测状态</string>
-    <!-- 推送 / 同步 按钮 -->
+    <string name="tip_no_rules">当前无任何规则，请先在【文件管理】中添加映射</string>
+    <string name="tip_no_ip">请先在【设置】中配置远端存储 IP 地址</string>
+    <string name="tip_testing_conn">正在测试远端存储连通性...</string>
+    <string name="tip_scanning_remote">正在扫描远端文件...</string>
+    <string name="tip_conn_failed">无法连接至远端存储服务: %1$s</string>
+    <string name="connection_failed_unknown">无法连接</string>
+    <string name="tip_both_changed">检测到本地与远端均有变动，请按需选择【推送】或【同步】</string>
+    <string name="tip_remote_changed">检测到远端有更新的存档变更 (%1$d 项)，建议执行【同步】</string>
+    <string name="tip_local_changed">检测到本地有未推送的最新存档 (%1$d 项)，建议执行【推送】</string>
+    <string name="tip_fully_synced">本地与远端存档完全同步~已是最新版本！</string>
+    <string name="tip_all_tasks_mode">当前模式：全选所有任务</string>
+
+    <!-- ══ 4.3 推送 / 同步 与实时日志 ══ -->
     <string name="btn_push">推送</string>
     <string name="btn_sync">同步</string>
-    <!-- 同步实时日志区 -->
     <string name="home_sync_log_title">同步实时日志：</string>
+    <string name="log_ready">准备就绪！可在【文件管理&amp;映射】中添加更多游戏存档映射喵~</string>
     <string name="home_push_progress">正在推送 (%1$d/%2$d): Task %3$s...</string>
     <string name="home_push_failed">任务 %1$s 推送失败: %2$s</string>
     <string name="home_pull_progress">正在拉取 (%1$d/%2$d): Task %3$s...</string>
     <string name="home_pull_failed">任务 %1$s 同步失败: %2$s</string>
 
-    <!-- ══════════════ [6] 主页 - 任务管理弹窗 ══════════════ -->
-    <!-- 任务选择列表 -->
+    <!-- ══ 4.4 任务管理弹窗 ══ -->
     <string name="home_task_manage_title">映射任务管理</string>
     <string name="home_task_manage_empty">当前无任何规则，请先在【文件管理】中添加映射</string>
     <string name="home_task_select_all">全选所有任务 (%1$d 个)</string>
@@ -74,7 +88,7 @@
     <string name="home_delete_task_message">"确定要删除映射任务【%1$s】吗？此操作无法撤销"</string>
     <string name="home_delete_task_confirm">确定删除</string>
 
-    <!-- ══════════════ [7] 主页 - 冲突 / 基准 / 远端异常处理 ══════════════ -->
+    <!-- ══ 4.5 冲突 / 基准 / 远端异常处理 ══ -->
     <!-- 存档冲突弹窗 -->
     <string name="conflict_dialog_title">存档冲突</string>
     <string name="conflict_dialog_message">以下文件本地与远端都有不同的改动，请选择要保留的版本：</string>
@@ -86,79 +100,86 @@
     <string name="conflict_type_local_deleted">本地已删除，远端修改过</string>
     <string name="conflict_type_remote_deleted">远端已删除，本地修改过</string>
     <string name="tip_conflict_detected">检测到 %1$d 个冲突文件，点击【推送】或【同步】处理</string>
-
     <!-- 选择基准版本弹窗（base 丢失） -->
     <string name="rebuild_dialog_title">选择基准版本</string>
     <string name="rebuild_dialog_message">本地与远端都有存档，但缺少同步基准（首次同步或基准已丢失），请选择以哪一边为准：</string>
     <string name="rebuild_use_local">以本地为准（覆盖远端）</string>
     <string name="rebuild_use_remote">以远端为准（覆盖本地）</string>
     <string name="tip_rebuild_needed">缺少同步基准，需先选择以哪边为准</string>
-
     <!-- 远端被清空弹窗 -->
     <string name="rebuild_wiped_title">远端存档已被清空</string>
     <string name="rebuild_wiped_message">远端目录中已没有任何文件与清单，可能是被误删、或共享路径配置有误。请选择如何处理（不会自动执行任何操作）：</string>
     <string name="rebuild_wiped_push">重新上传</string>
     <string name="rebuild_wiped_cancel">暂不处理</string>
-
     <!-- 远端文件缺失弹窗（可能是外部误删） -->
     <string name="remote_deleted_dialog_title">远端文件不存在</string>
     <string name="remote_deleted_dialog_message">以下文件在远端已不存在？可能是您在远端主动删除，也可能是在电脑上误删/移动？请选择如何处理：</string>
     <string name="remote_deleted_apply_delete">同步删除</string>
     <string name="remote_deleted_restore">重新上传</string>
     <string name="tip_remote_deleted">远端已删除 %1$d 个文件，建议执行【同步】</string>
-
     <!-- 来源未知的远端文件弹窗（绕过 App 加入的文件） -->
     <string name="remote_added_dialog_title">远端存在未知来源文件</string>
     <string name="remote_added_dialog_message">以下文件在远端存在，但不是通过本应用添加的（可能是在电脑上手动拷入）？请选择如何处理：</string>
     <string name="remote_added_sync">同步到本地</string>
     <string name="remote_added_delete">删除远端文件</string>
     <string name="tip_remote_added_outside">远端有 %1$d 个非同步添加的文件，建议执行【同步】</string>
-
     <!-- 远端清单（manifest.json）状态 -->
     <string name="tip_remote_manifest_lost">远端清单丢失，已通过实际文件重建基准</string>
     <string name="tip_remote_manifest_rebuilt">已自动补回远端清单，存档内容一致</string>
-
     <!-- 本地有未推送变动时的提示 -->
     <string name="tip_local_must_push">本地有变动尚未推送，请先点【推送】</string>
 
-    <!-- ══════════════ [8] 文件管理页 ══════════════ -->
-    <!-- 权限横幅 -->
+    <!-- ══ 4.6 决策弹窗 - 执行中进度提示 ══ -->
+    <string name="op_keep_remote">正在应用远端版本…</string>
+    <string name="op_keep_local">正在应用本地版本…</string>
+    <string name="op_apply_delete">正在删除本地文件…</string>
+    <string name="op_restore">正在重新上传到远端…</string>
+    <string name="op_sync_to_local">正在下载到本地…</string>
+    <string name="op_delete_remote">正在删除远端文件…</string>
+    <string name="op_rebuild_local">正在以本地为准重建…</string>
+    <string name="op_rebuild_remote">正在以远端为准重建…</string>
+
+    <!-- ══════════════════════════════════════════════════════════════ -->
+    <!-- [5] 文件管理页                                                  -->
+    <!-- ══════════════════════════════════════════════════════════════ -->
+    <!-- ══ 5.1 权限横幅 ══ -->
     <string name="fm_permission_msg">读取存储中的文件需要授予读取权限</string>
     <string name="fm_grant_permission">去授权</string>
-    <!-- 路径条 -->
+    <!-- ══ 5.2 路径条 ══ -->
     <string name="fm_back">返回</string>
     <string name="fm_local_path_prefix">本地: </string>
     <string name="fm_remote_path_prefix">远端: /</string>
-    <!-- 列表状态 -->
+    <!-- ══ 5.3 列表状态 ══ -->
     <string name="fm_local_empty">目录为空</string>
     <string name="fm_need_permission">请先授权</string>
     <string name="fm_remote_not_configured">未配置远端服务器</string>
     <string name="fm_remote_empty">远端目录为空</string>
     <string name="fm_remote_error">读取远端目录失败</string>
-    <!-- 长按菜单 -->
+    <!-- ══ 5.4 长按菜单 ══ -->
     <string name="fm_menu_open_with">打开方式</string>
     <string name="fm_menu_copy_to_remote">复制 &gt;</string>
     <string name="fm_menu_copy_to_local">&lt; 复制</string>
-    <!-- 新建文件夹 -->
+    <!-- ══ 5.5 新建文件夹 ══ -->
     <string name="fm_new_folder">新建文件夹</string>
     <string name="fm_new_local_folder_title">新建本地文件夹</string>
     <string name="fm_new_remote_folder_title">新建远端文件夹</string>
     <string name="fm_new_folder_label">文件夹名称</string>
     <string name="fm_create">创建</string>
-    <!-- 重命名弹窗 -->
+    <!-- ══ 5.6 重命名弹窗 ══ -->
     <string name="fm_rename_dialog_title">"重命名 '%1$s'"</string>
     <string name="fm_rename_label">新名称</string>
-    <!-- 删除确认弹窗 -->
+    <!-- ══ 5.7 删除确认弹窗 ══ -->
     <string name="fm_delete_dialog_title">确认删除</string>
     <string name="fm_delete_dialog_message">"确定要删除【%1$s】吗？此操作无法撤销"</string>
     <string name="fm_delete_confirm">确定删除</string>
-    <!-- 复制提示 Toast -->
+    <!-- ══ 5.8 复制提示 Toast ══ -->
     <string name="fm_toast_copying_to_remote">正在复制到远端: %1$s...</string>
     <string name="fm_toast_copied_to_remote">已成功复制到远端: %1$s</string>
     <string name="fm_toast_copying_to_local">正在复制到本地: %1$s...</string>
     <string name="fm_toast_copied_to_local">已成功复制到本地: %1$s</string>
     <string name="fm_toast_remote_need_copy_first">远端文件需先复制到本地才能打开</string>
-    <!-- 创建映射规则弹窗 -->
+    <string name="fm_toast_copy_failed">复制失败: %1$s</string> <!-- zh-new -->
+    <!-- ══ 5.9 创建映射规则弹窗 ══ -->
     <string name="fm_create_mapping_title">创建文件映射规则</string>
     <string name="fm_create_mapping_local_label">映射当前本地路径</string>
     <string name="fm_create_mapping_remote_label">映射当前远端路径</string>
@@ -166,11 +187,18 @@
     <string name="fm_create_mapping_name_placeholder">如: Galgame</string>
     <string name="fm_create_mapping_confirm">确定映射</string>
 
-    <!-- ══════════════ [9] 设置页 - 存储协议配置 ══════════════ -->
+    <!-- ══════════════════════════════════════════════════════════════ -->
+    <!-- [6] 设置页                                                      -->
+    <!-- ══════════════════════════════════════════════════════════════ -->
+    <!-- ══ 6.1 存储协议配置（页面上部） ══ -->
     <!-- 顶部协议标题 -->
     <string name="settings_protocol_smb_title">SMB协议配置</string>
     <string name="settings_protocol_webdav_title">WebDAV协议配置</string>
     <string name="settings_switch_protocol_hint">(切换协议)</string>
+    <!-- 协议选择弹窗 -->
+    <string name="settings_protocol_dialog_title">选择存储协议</string>
+    <string name="settings_protocol_smb">SMB (局域网)</string>
+    <string name="settings_protocol_webdav">WebDAV (网盘)</string>
     <!-- SMB 表单 -->
     <string name="settings_smb_ip_label">远端地址</string>
     <string name="settings_smb_ip_placeholder">例如: 192.168.100.91</string>
@@ -197,12 +225,8 @@
     <string name="settings_connection_ok">连接成功！%1$s 存储服务响应正常</string>
     <string name="settings_connection_failed">连接失败: %1$s</string>
     <string name="settings_connection_check_config">请检查服务器配置</string>
-    <!-- 协议选择弹窗 -->
-    <string name="settings_protocol_dialog_title">选择存储协议</string>
-    <string name="settings_protocol_smb">SMB (局域网)</string>
-    <string name="settings_protocol_webdav">WebDAV (网盘)</string>
 
-    <!-- ══════════════ [10] 设置页 - 常规设置与关于 ══════════════ -->
+    <!-- ══ 6.2 常规设置（页面下部，从上到下顺序） ══ -->
     <string name="settings_general">常规设置</string>
     <!-- 显示隐藏文件 -->
     <string name="settings_show_hidden_title">显示隐藏文件</string>
@@ -219,7 +243,8 @@
     <string name="lang_chinese">简体中文</string>
     <string name="lang_english">English (英文)</string>
     <string name="lang_japanese">日本語 (日语)</string>
-    <!-- 关于 -->
+
+    <!-- ══ 6.3 关于 ══ -->
     <string name="settings_about_title">GameSaveSync</string>
     <string name="settings_about_version">版本 %1$s</string>
     <string name="settings_about_version_label">版本号: %1$s</string>
@@ -236,50 +261,69 @@
     <string name="update_failed">检查更新失败: %1$s</string>
     <string name="update_failed_network">网络异常</string>
 
-    <!-- ══════════════ [11] 主界面 - 顶栏操作与重置 ══════════════ -->
-    <string name="main_action_add_mapping">添加映射</string>
-    <string name="main_action_reset">重置</string>
-    <string name="main_dialog_reset_config_title">重置配置</string>
-    <string name="main_dialog_reset_config_message">确定要清除保存的所有服务器与映射配置吗？此操作无法撤销！</string>
-    <string name="main_dialog_reset_confirm">确定重置</string>
-
-    <!-- ══════════════ [12] 决策弹窗 - 执行中进度提示 ══════════════ -->
-    <string name="op_keep_remote">正在应用远端版本…</string>
-    <string name="op_keep_local">正在应用本地版本…</string>
-    <string name="op_apply_delete">正在删除本地文件…</string>
-    <string name="op_restore">正在重新上传到远端…</string>
-    <string name="op_sync_to_local">正在下载到本地…</string>
-    <string name="op_delete_remote">正在删除远端文件…</string>
-    <string name="op_rebuild_local">正在以本地为准重建…</string>
-    <string name="op_rebuild_remote">正在以远端为准重建…</string>
+    <!-- ══════════════════════════════════════════════════════════════ -->
+    <!-- [7] 快捷同步（控制中心磁贴 / 通知）                              -->
+    <!-- ══════════════════════════════════════════════════════════════ -->
+    <!-- 说明：同步过程与结果文案一律复用第 [4] 组（原流程 statusText），此处只放磁贴与通知自身的文案 -->
+    <!-- ══ 7.1 控制中心磁贴 ══ -->
+    <string name="tile_label">同步存档</string> <!-- zh-new -->
+    <string name="tile_subtitle_idle">点击自动判定推送或同步</string> <!-- zh-new -->
+    <string name="tile_subtitle_running">正在同步…</string> <!-- zh-new -->
+    <string name="tile_subtitle_all_mode">请先在应用内选择单个任务</string> <!-- zh-new -->
+    <!-- ══ 7.2 通知通道 ══ -->
+    <string name="notif_channel_progress">同步进度</string> <!-- zh-new -->
+    <string name="notif_channel_result">同步结果</string> <!-- zh-new -->
+    <string name="notif_channel_attend">需要到应用内处理</string> <!-- zh-new -->
+    <string name="notif_channel_desc_progress">快捷同步进行中的常驻通知</string> <!-- zh-new -->
+    <string name="notif_channel_desc_result">快捷同步结束后的结果通知</string> <!-- zh-new -->
+    <string name="notif_channel_desc_attend">快捷同步遇到需要您决定的情况，提醒您到应用内处理</string> <!-- zh-new -->
+    <!-- ══ 7.3 通知标题 ══ -->
+    <string name="notif_title_running">正在同步存档…</string> <!-- zh-new -->
+    <string name="notif_title_finished">同步完成</string> <!-- zh-new -->
+    <string name="notif_title_noop">无需同步</string> <!-- zh-new -->
+    <string name="notif_title_attend">请到应用内处理</string> <!-- zh-new -->
+    <string name="notif_title_failed">同步失败</string> <!-- zh-new -->
+    <!-- 用于判断原流程文案是否表示「无需操作」（对应第 [4] 组的「…无需拉取！」「…无需推送！」） -->
+    <string name="notif_keyword_noop">无需</string> <!-- zh-new -->
+    <!-- ══ 7.4 未执行的原因（正文复用第 [4] 组提示） ══ -->
+    <string name="notif_body_attend">%1$s，请打开 GameSS 处理</string> <!-- zh-new -->
+    <string name="notif_body_no_target">当前没有选中的同步任务，请先打开 GameSS 选择任务</string> <!-- zh-new -->
+    <string name="notif_body_busy">已有同步正在进行，请稍后再试</string> <!-- zh-new -->
+    <string name="notif_body_no_mapping">当前没有同步映射，请先打开 GameSS 添加映射</string> <!-- zh-new -->
+    <string name="notif_body_scan_failed">无法读取远端文件，请检查网络与服务器配置后重试</string> <!-- zh-new -->
 </resources>
     <!--
     ═══════════════════════════════════════════════════════════════
      GameSS 中文字符串表（默认语言）
     ═══════════════════════════════════════════════════════════════
-     分组顺序与界面结构一致：
+     分组结构：大分组 = 一个页面板块；小分组 = 该板块内的区域
        [1] 应用信息
-       [2] 底部 Tab / 顶栏标题
+       [2] 底部 Tab / 顶栏标题（含顶栏操作与重置）
        [3] 通用按钮（多页面共用）
-       [4] 主页 - 状态检测提示
-       [5] 主页 - 任务卡片与按钮
-       [6] 主页 - 任务管理弹窗
-       [7] 主页 - 冲突 / 基准 / 远端异常处理
-       [8] 文件管理页
-       [9] 设置页 - 存储协议配置
-       [10] 设置页 - 常规设置与关于
-       [11] 主界面 - 顶栏操作与重置
-       [12] 决策弹窗 - 执行中进度提示
+       [4] 主页
+             4.1 当前任务卡片
+             4.2 状态检测提示
+             4.3 推送 / 同步 与实时日志
+             4.4 任务管理弹窗
+             4.5 冲突 / 基准 / 远端异常处理
+             4.6 决策弹窗 - 执行中进度提示
+       [5] 文件管理页
+             5.1 权限横幅      5.2 路径条      5.3 列表状态
+             5.4 长按菜单      5.5 新建文件夹  5.6 重命名
+             5.7 删除确认      5.8 复制提示    5.9 创建映射规则
+       [6] 设置页（小分组按页面从上到下的顺序排列）
+             6.1 存储协议配置（页面上部）
+             6.2 常规设置（页面下部：显示隐藏文件 → 主题外观 → 系统语言）
+             6.3 关于
+       [7] 快捷同步（控制中心磁贴 / 通知）
+             7.1 控制中心磁贴   7.2 通知通道
+             7.3 通知标题       7.4 未执行的原因
     ───────────────────────────────────────────────────────────────
      维护约定（重要）
     ───────────────────────────────────────────────────────────────
-     新增文案时，在对应分组内添加，并在该行末尾加标记：
+     新增文案时，在对应小分组内添加，并在该行末尾加标记：
        zh-new   表示「新加的、英文日语还没翻译」
        （英文/日文翻译完成后，把该标记删掉即可）
-
-     例：
-       <string name="foo_title">新标题</string> 后面加 zh-new 标记
-       <string name="foo_hint">新提示</string> 后面加 zh-new 标记
 
      查找所有待翻译项：在本文件搜索 "zh-new"
     ═══════════════════════════════════════════════════════════════

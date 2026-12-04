@@ -61,10 +61,13 @@ import com.sumiri.gss.data.model.ProtocolType
 import com.sumiri.gss.data.model.RemoteFileItem
 import com.sumiri.gss.data.model.RemoteServer
 import com.sumiri.gss.data.model.SyncTask
+import com.sumiri.gss.data.remote.StorageClient
 import com.sumiri.gss.data.remote.StorageClientFactory
 import com.sumiri.gss.util.FileOpener
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Locale
 import kotlin.math.ln
@@ -127,6 +130,7 @@ fun FileManagerScreen(
     val msgCopiedToRemoteFmt = stringResource(R.string.fm_toast_copied_to_remote)              // 已成功复制到远端: %1$s
     val msgCopiedToLocalFmt = stringResource(R.string.fm_toast_copying_to_local)               // 正在复制到本地: %1$s...
     val msgCopyToLocalDoneFmt = stringResource(R.string.fm_toast_copied_to_local)              // 已成功复制到本地: %1$s
+    val msgCopyFailedFmt = stringResource(R.string.fm_toast_copy_failed)                       // 复制失败: %1$s
     val msgRemoteNeedCopyFirst = stringResource(R.string.fm_toast_remote_need_copy_first)      // 远端文件需先复制到本地才能打开
 
     // 存储权限检查与申请 launcher
@@ -449,9 +453,26 @@ fun FileManagerScreen(
                                 showFastToast(msgCopyingToRemoteFmt.format(item.name)) // 正在复制到远端: %1$s...
                                 val targetRemotePath = if (currentRemotePath.isEmpty()) item.name else "$currentRemotePath/${item.name}"
                                 val file = File(item.path)
-                                if (file.isFile) {
+                                if (file.isDirectory) {
+                                    // 目录：递归创建远端目录结构并逐个上传文件。
+                                    // 之前这里只判断 isFile，目录会被整段跳过，导致「复制了但什么都没发生」。
+                                    copyLocalDirToRemote(
+                                        dir = file,
+                                        remoteBasePath = targetRemotePath,
+                                        storageClient = storageClient,
+                                        server = server,
+                                        shareName = shareName
+                                    ).onFailure {
+                                        showFastToast(msgCopyFailedFmt.format(item.name)) // 复制失败: %1$s
+                                        return@launch
+                                    }
+                                } else {
                                     file.inputStream().use { input ->
                                         storageClient.uploadFile(server, shareName, targetRemotePath, input)
+                                            .onFailure {
+                                                showFastToast(msgCopyFailedFmt.format(item.name)) // 复制失败: %1$s
+                                                return@launch
+                                            }
                                     }
                                 }
                                 showFastToast(msgCopiedToRemoteFmt.format(item.name)) // 已成功复制到远端: %1$s
@@ -618,8 +639,28 @@ fun FileManagerScreen(
                                     coroutineScope.launch {
                                         showFastToast(msgCopiedToLocalFmt.format(item.name)) // 正在复制到本地: %1$s...
                                         val targetLocalFile = File(currentLocalDir, item.name)
-                                        targetLocalFile.outputStream().use { output ->
-                                            storageClient.downloadFile(server, shareName, item.path, output)
+                                        if (item.isDirectory) {
+                                            // 目录：递归下载整棵子树。
+                                            // 之前直接把目录路径当文件下载，服务器会返回空内容，
+                                            // 结果在本地生成一个与目录同名的 0 字节文件。
+                                            copyRemoteDirToLocal(
+                                                remoteDirPath = item.path,
+                                                localDir = targetLocalFile,
+                                                storageClient = storageClient,
+                                                server = server,
+                                                shareName = shareName
+                                            ).onFailure {
+                                                showFastToast(msgCopyFailedFmt.format(item.name)) // 复制失败: %1$s
+                                                return@launch
+                                            }
+                                        } else {
+                                            targetLocalFile.outputStream().use { output ->
+                                                storageClient.downloadFile(server, shareName, item.path, output)
+                                                    .onFailure {
+                                                        showFastToast(msgCopyFailedFmt.format(item.name)) // 复制失败: %1$s
+                                                        return@launch
+                                                    }
+                                            }
                                         }
                                         showFastToast(msgCopyToLocalDoneFmt.format(item.name)) // 已成功复制到本地: %1$s
                                         refreshCounter++
@@ -1195,5 +1236,95 @@ private fun fileIconFor(item: RemoteFileItem): ImageVector {
 
         // 兜底默认文件 (draft_24)
         else -> Icons.AutoMirrored.Filled.InsertDriveFile
+    }
+}
+
+// ==================== 目录复制（递归） ====================
+
+/**
+ * 把本地目录递归上传到远端。
+ *
+ * 之前复制目录时只判断 isFile，目录会被整段跳过，表现为「点了复制却没反应」。
+ *
+ * 做法：
+ * 1. 先创建远端目录（createDirectory 会逐级建好父目录）；
+ * 2. 遍历本地目录下的所有文件（相对路径由 toRelativeString 得到）；
+ * 3. 逐个上传到「远端目标目录 + 相对路径」。
+ *
+ * @param dir 本地源目录
+ * @param remoteBasePath 远端目标目录（相对共享根）
+ * @return 成功或第一个失败的异常
+ */
+private suspend fun copyLocalDirToRemote(
+    dir: File,
+    remoteBasePath: String,
+    storageClient: StorageClient,
+    server: RemoteServer,
+    shareName: String
+): Result<Unit> = withContext(Dispatchers.IO) {
+    val client = storageClient
+    try {
+        // 1. 建目标目录
+        client.createDirectory(server, shareName, remoteBasePath).getOrThrow()
+
+        // 2. 递归收集所有文件（跳过目录本身）
+        val files = dir.walkTopDown().filter { it.isFile }.toList()
+        for (file in files) {
+            // 计算相对路径并统一成 '/' 分隔（Windows 的 File.relativeTo 用 '\'）
+            val rel = file.relativeTo(dir).path.replace('\\', '/')
+            val remoteFilePath = "$remoteBasePath/$rel"
+            file.inputStream().use { input ->
+                client.uploadFile(server, shareName, remoteFilePath, input).getOrThrow()
+            }
+        }
+        // 3. 空目录也要在远端建出来
+        if (files.isEmpty()) {
+            client.createDirectory(server, shareName, remoteBasePath).getOrThrow()
+        }
+        Result.success(Unit)
+    } catch (e: Exception) {
+        Result.failure(e)
+    }
+}
+
+/**
+ * 把远端目录递归下载到本地。
+ *
+ * 之前直接把目录路径当文件下载，服务器返回空内容，
+ * 结果在本地生成一个与目录同名的 0 字节文件——这就是「文件夹变成同名空文件」的原因。
+ *
+ * 做法：用 listRemoteFiles 逐层列出子项，目录递归、文件下载。
+ *
+ * @param remoteDirPath 远端源目录（相对共享根）
+ * @param localDir 本地目标目录（不存在会自动创建）
+ */
+private suspend fun copyRemoteDirToLocal(
+    remoteDirPath: String,
+    localDir: File,
+    storageClient: StorageClient,
+    server: RemoteServer,
+    shareName: String
+): Result<Unit> = withContext(Dispatchers.IO) {
+    val client = storageClient
+    try {
+        // 目标目录必须先建出来，否则空目录会丢失
+        if (!localDir.exists()) localDir.mkdirs()
+
+        val children = client.listRemoteFiles(server, shareName, remoteDirPath).getOrThrow()
+        for (child in children) {
+            val childLocal = File(localDir, child.name)
+            if (child.isDirectory) {
+                // 递归子目录
+                copyRemoteDirToLocal(child.path, childLocal, client, server, shareName).getOrThrow()
+            } else {
+                childLocal.parentFile?.mkdirs()
+                childLocal.outputStream().use { output ->
+                    client.downloadFile(server, shareName, child.path, output).getOrThrow()
+                }
+            }
+        }
+        Result.success(Unit)
+    } catch (e: Exception) {
+        Result.failure(e)
     }
 }

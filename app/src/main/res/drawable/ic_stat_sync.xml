@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  状态栏小图标 / 控制中心磁贴图标。
+  必须使用单色（白色 + alpha）图形：系统会自行着色，
+  颜色（灰蓝绿黄 …）由各家 ROM 决定，应用内不指定。
+  图形语义：两个错开的箭头 = 推送与同步合并为一个按钮。
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- 右上：向上箭头（推送） -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M16,2L11,7L13.5,7L13.5,12L18.5,12L18.5,7L21,7Z" />
+    <!-- 左下：向下箭头（同步 / 拉取） -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M8,22L13,17L10.5,17L10.5,12L5.5,12L5.5,17L3,17Z" />
+</vector>

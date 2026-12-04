@@ -2,8 +2,15 @@ package com.sumiri.gss
 
 import android.app.Application
 import androidx.annotation.Keep
+import com.sumiri.gss.service.SyncNotifications
 
 class MainApplication : Application() {
+
+    override fun onCreate() {
+        super.onCreate()
+        // 快捷同步的通知通道：通道创建后重要性无法再修改，必须在首次使用前建好
+        SyncNotifications.createChannels(this)
+    }
 
     /**
      * 魅族 Flyme 专用的夜间模式豁免声明方法

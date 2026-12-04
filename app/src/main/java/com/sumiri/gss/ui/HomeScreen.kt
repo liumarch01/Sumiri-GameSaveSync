@@ -25,7 +25,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.sumiri.gss.R
-import com.sumiri.gss.data.local.LocalFileEngine
 import com.sumiri.gss.data.local.PreferencesManager
 import com.sumiri.gss.data.model.FileEntry
 import com.sumiri.gss.data.model.ProtocolType
@@ -33,10 +32,10 @@ import com.sumiri.gss.data.model.RemoteServer
 import com.sumiri.gss.data.model.SyncTask
 import com.sumiri.gss.data.remote.StorageClientFactory
 import com.sumiri.gss.sync.ConflictType
-import com.sumiri.gss.sync.DiffEngine
 import com.sumiri.gss.sync.FileConflict
 import com.sumiri.gss.sync.RemoteAddedAction
 import com.sumiri.gss.sync.SyncController
+import com.sumiri.gss.sync.SyncInspector
 import kotlinx.coroutines.launch
 import java.io.File
 import java.text.SimpleDateFormat
@@ -252,72 +251,38 @@ fun HomeScreen(
             for (taskItem in tasksToCheck) {
                 // 按该任务自己的协议解析服务器（SMB / WebDAV 各自独立）
                 val (taskServer, taskShare) = serverForTask(taskItem)
-                val localDir = File(taskItem.localUri)
-                val baseManifest = syncController.loadBaseManifest(context, taskItem.id, taskItem.protocol)
-                val localManifest = LocalFileEngine.generateManifest(taskItem.id, localDir)
-                // 远端使用真实扫描结果（而非仅 manifest.json），才能感知外部改动
-                val remoteState = try {
-                    syncController.buildRemoteManifest(
-                        context = context,
-                        server = taskServer,
-                        shareName = taskShare,
-                        remoteTaskFolder = taskItem.remotePath,
-                        taskId = taskItem.id,
-                        protocol = taskItem.protocol,
-                        // 扫描期间有缓存失效的文件需要下载校验 MD5 时，把进度反馈到界面，
-                        // 避免长时间停留在同一句文案上让用户以为卡死
-                        onProgress = { text -> autoCheckTip = text }
-                    )
-                } catch (_: Exception) {
-                    // 远端扫描失败时跳过该任务，避免用“空远端”得出错误提示
-                    null
-                }
-                if (remoteState == null) continue
-                val remoteManifest = remoteState.manifest
-                val diff3Way = DiffEngine.compare3Way(
-                    baseManifest,
-                    localManifest,
-                    remoteManifest,
-                    remotelyDeletedOutsideApp = remoteState.remotelyDeletedOutsideApp.toSet(),
-                    remoteManifestMissing = !remoteState.hasStoredManifest,
-                    remotelyAddedOutsideApp = remoteState.remotelyAddedOutsideApp.toSet()
+                // 扫描 + 3-Way 比对统一由 SyncInspector 完成（快捷磁贴也调用同一份逻辑，
+                // 保证「界面提示」与「磁贴该推送还是该同步」口径一致）。
+                // 应用内刷新允许静默补回丢失的远端清单，保持原有行为。
+                val inspection = SyncInspector.inspect(
+                    context = context,
+                    task = taskItem,
+                    server = taskServer,
+                    shareName = taskShare,
+                    controller = syncController,
+                    allowManifestRebuild = true,
+                    onProgress = { text -> autoCheckTip = text }
                 )
+                // 远端扫描失败时跳过该任务，避免用“空远端”得出错误提示
+                if (inspection == null) continue
 
-                // 远端 manifest.json 缺失、且内容已校验一致（无冲突、双方都无待处理变动）
-                // → 说明只是丢了清单文件，直接补回即可，不需要用户操作。
-                // 这必须在「刷新」阶段完成，否则每次刷新都要重新下载远端文件计算 MD5。
-                val canAutoRebuildManifest = !remoteState.hasStoredManifest &&
-                    diff3Way.conflicts.isEmpty() &&
-                    !diff3Way.needsBaseRebuildChoice &&
-                    diff3Way.remoteAddedOutsideApp.isEmpty() &&
-                    diff3Way.remoteDeletedButLocalExists.isEmpty() &&
-                    diff3Way.pushUpload.isEmpty() &&
-                    diff3Way.pushDeleteRemote.isEmpty() &&
-                    remoteManifest.files.isNotEmpty()
-
-                if (canAutoRebuildManifest) {
-                    val rebuilt = runCatching {
-                        StorageClientFactory.create(taskServer).writeManifest(taskServer, taskShare, taskItem.remotePath, remoteManifest)
-                    }
-                    if (rebuilt.isSuccess) {
-                        // 补回成功后视为已同步：清单已恢复，各项计数都不需要增加，
-                        // 也不设置 remoteManifestLost（避免误报「清单丢失」）
-                        remoteManifestRebuilt = true
-                        continue
-                    }
+                // 刷新时静默补回了远端清单（内容本来就一致）
+                if (inspection.remoteManifestRebuilt) {
+                    remoteManifestRebuilt = true
+                    continue
                 }
 
                 // 冲突文件已被排除在 pushUpload / pullDownload 之外，
                 // 必须单独统计，否则会出现“明明有冲突却提示已同步”的错误。
-                totalConflicts += diff3Way.conflicts.size
-                totalRemoteDeleted += diff3Way.remoteDeletedButLocalExists.size
-                totalRemoteAddedOutside += diff3Way.remoteAddedOutsideApp.size
-                if (diff3Way.needsBaseRebuildChoice) needsRebuild = true
+                totalConflicts += inspection.conflicts
+                totalRemoteDeleted += inspection.remoteDeleted
+                totalRemoteAddedOutside += inspection.remoteAddedOutside
+                if (inspection.needsBaseRebuildChoice) needsRebuild = true
                 // 远端 manifest 丢失（但远端仍有文件）→ 需要告知用户基准已重建
-                if (diff3Way.remoteManifestMissing) remoteManifestLost = true
+                if (inspection.remoteManifestLost) remoteManifestLost = true
 
-                totalRemoteChanges += diff3Way.pullDownload.size + diff3Way.pullDeleteLocal.size
-                totalLocalChanges += diff3Way.pushUpload.size + diff3Way.pushDeleteRemote.size
+                totalRemoteChanges += inspection.remoteChanges
+                totalLocalChanges += inspection.localChanges
             }
 
             val hasRemoteChanges = totalRemoteChanges > 0
