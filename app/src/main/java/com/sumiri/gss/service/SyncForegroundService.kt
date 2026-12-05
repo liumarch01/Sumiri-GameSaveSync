@@ -200,12 +200,12 @@ class SyncForegroundService : Service() {
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 startForeground(
-                    SyncNotifications.NOTIFICATION_ID_SYNC,
+                    SyncNotifications.NOTIFICATION_ID_PROGRESS,
                     notification,
                     ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
                 )
             } else {
-                startForeground(SyncNotifications.NOTIFICATION_ID_SYNC, notification)
+                startForeground(SyncNotifications.NOTIFICATION_ID_PROGRESS, notification)
             }
         } catch (e: Exception) {
             Log.w(TAG, "startForeground failed", e)

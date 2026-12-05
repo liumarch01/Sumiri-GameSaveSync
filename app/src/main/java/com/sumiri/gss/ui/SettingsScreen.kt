@@ -53,7 +53,10 @@ fun SettingsScreen(
     modifier: Modifier = Modifier,
     onLanguageChanged: (String) -> Unit = {},
     /** 协议切换回调，用于让文件管理页跟随设置同步切换 */
-    onProtocolChanged: (String) -> Unit = {}
+    onProtocolChanged: (String) -> Unit = {},
+    /** 是否使用独立的推送 / 同步按钮（false = 主页显示「智能同步」） */
+    useExplicitActionButtons: Boolean = false,
+    onUseExplicitActionButtonsChanged: (Boolean) -> Unit = {}
 ) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
@@ -407,6 +410,18 @@ fun SettingsScreen(
                 Switch(
                     checked = showHiddenFiles,
                     onCheckedChange = onShowHiddenFilesChanged
+                )
+            },
+            colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.background)
+        )
+
+        ListItem(
+            headlineContent = { Text(stringResource(R.string.settings_explicit_actions_title)) }, // 使用具体操作按钮
+            supportingContent = { Text(stringResource(R.string.settings_explicit_actions_desc)) }, // 显示独立的「推送」和「同步」按钮
+            trailingContent = {
+                Switch(
+                    checked = useExplicitActionButtons,
+                    onCheckedChange = onUseExplicitActionButtonsChanged
                 )
             },
             colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.background)

@@ -100,7 +100,7 @@ class SyncTileService : TileService() {
         val tile = qsTile ?: return
         val running = SyncRunState.isActive()
         tile.state = if (running) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
-        tile.icon = Icon.createWithResource(this, R.drawable.ic_stat_sync)
+        tile.icon = Icon.createWithResource(this, R.drawable.ic_tile_cloud_sync)
         tile.label = getString(R.string.tile_label) // 同步存档
         tile.subtitle = when {
             running -> getString(R.string.tile_subtitle_running) // 正在同步…

@@ -24,7 +24,33 @@ object SyncNotificationPoster {
             PackageManager.PERMISSION_GRANTED
     }
 
-    /** 投递一条结果 / 提示通知（覆盖进行中通知的同一个 ID，避免堆叠） */
+    /**
+     * 显示「同步中」通知。
+     *
+     * 走「同步进度」通道（低重要性：不出横幅、不响铃），
+     * 表示同步正在进行，直到 [post] 把它替换成结果通知。
+     */
+    fun showProgress(context: Context) {
+        if (!hasPermission(context)) {
+            Log.w(TAG, "no POST_NOTIFICATIONS permission, progress notification dropped")
+            return
+        }
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return
+        runCatching {
+            manager.notify(
+                SyncNotifications.NOTIFICATION_ID_PROGRESS,
+                SyncNotifications.buildProgress(context, subtitle = null)
+            )
+        }.onFailure { Log.w(TAG, "showProgress failed", it) }
+    }
+
+    /**
+     * 投递结果 / 提示通知。
+     *
+     * 先取消进行中的常驻通知，再用**独立的 ID** 发送结果通知。
+     * 若沿用同一个 ID，系统只会更新既有通知、不会再弹横幅——
+     * 这正是「有声音但没有横幅」的原因。
+     */
     fun post(context: Context, spec: NotifySpec) {
         if (!hasPermission(context)) {
             // 没授权就发不出去，用户会误以为「点了没反应」。至少留下日志便于定位。
@@ -33,8 +59,9 @@ object SyncNotificationPoster {
         }
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
         runCatching {
+            manager.cancel(SyncNotifications.NOTIFICATION_ID_PROGRESS)
             manager.notify(
-                SyncNotifications.NOTIFICATION_ID_SYNC,
+                SyncNotifications.NOTIFICATION_ID_RESULT,
                 SyncNotifications.buildResult(context, spec.titleRes, spec.body, spec.channelId)
             )
         }.onFailure { Log.w(TAG, "notify failed", it) }

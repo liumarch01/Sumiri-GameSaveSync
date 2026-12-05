@@ -38,6 +38,15 @@
 
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <!--
+                长按控制中心磁贴时的落点。
+                不声明这个 intent-filter 时，系统会跳转到「应用信息 / 通知设置」页；
+                声明后改为打开这里指定的页面（本应用的主界面）。
+                参见 TileService.ACTION_QS_TILE_PREFERENCES。
+            -->
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE_PREFERENCES" />
+            </intent-filter>
         </activity>
 
         <provider
@@ -60,7 +69,7 @@
         <service
             android:name=".service.SyncTileService"
             android:exported="true"
-            android:icon="@drawable/ic_stat_sync"
+            android:icon="@drawable/ic_tile_cloud_sync"
             android:label="@string/tile_label"
             android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
             <intent-filter>

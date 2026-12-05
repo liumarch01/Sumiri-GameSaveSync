@@ -1,53 +1,150 @@
-<resources><!-- 日语翻译(请agent阅读末尾的注意事项) -->
-    <!-- ══════════════ [1] 应用信息 ══════════════ -->
+<resources><!-- 日语翻译-->
+    <!-- ══════════════════════════════════════════════════════════════ -->
+    <!-- [1] 应用信息 （完成）                                           -->
+    <!-- ══════════════════════════════════════════════════════════════ -->
     <string name="app_name">GameSS</string>
     <string name="app_full_name">GameSaveSync (GameSS)</string>
 
-    <!-- ══════════════ [2] 底部 Tab / 顶栏标题 ══════════════ -->
-    <!-- 底部导航栏 -->
+    <!-- ══════════════════════════════════════════════════════════════ -->
+    <!-- [2] 底部 Tab / 顶栏标题                                         -->
+    <!-- ══════════════════════════════════════════════════════════════ -->
+    <!-- 底部导航栏 （完成）-->
     <string name="tab_home">ホーム</string>
     <string name="tab_file_manager">ファイル管理</string>
     <string name="tab_settings">設定</string>
-    <!-- 顶部标题栏 -->
+    <!-- 顶部标题栏 （完成）-->
     <string name="title_home">GameSaveSync</string>
-    <string name="title_file_manager">ファイル管理&amp;マッピング</string>
+    <string name="title_file_manager">ファイル管理 &amp; マッピング</string>
     <string name="title_settings">システム設定</string>
+    <!-- 顶栏操作按钮与重置弹窗 （完成）-->
+    <string name="main_action_add_mapping">マッピングを追加</string>
+    <string name="main_action_reset">リセット</string>
+    <string name="main_dialog_reset_config_title">設定のリセット</string>
+    <string name="main_dialog_reset_config_message">保存されているすべてのサーバーとマッピングの設定を消去しますか？この操作は取り消せません！</string><!--DS-->
+    <string name="main_dialog_reset_confirm">リセットする</string>
 
-    <!-- ══════════════ [3] 通用按钮 ══════════════ -->
+    <!-- ══════════════════════════════════════════════════════════════ -->
+    <!-- [3] 通用按钮 （完成）                                           -->
+    <!-- ══════════════════════════════════════════════════════════════ -->
     <string name="common_cancel">キャンセル</string>
     <string name="common_confirm">確定</string>
     <string name="common_close">閉じる</string>
     <string name="common_delete">削除</string>
     <string name="common_rename">名前の変更</string>
 
+    <!-- ══════════════════════════════════════════════════════════════ -->
+    <!-- [4] 主页                                                        -->
+    <!-- ══════════════════════════════════════════════════════════════ -->
+    <!-- ══ 4.1 当前任务卡片 ══ -->
+    <string name="home_current_task_label">同步任务管理</string>
+    <string name="home_no_rules_title">当前无任何映射规则</string>
+    <string name="home_no_rules_hint">请先在【文件管理&amp;映射】中添加规则</string>
+    <string name="home_all_tasks_title">所有任务 (%1$d 个)</string>
+    <string name="home_task_name_prefix">任务名称: </string>
+    <string name="home_task_local_prefix">本地目录: </string>
+    <string name="home_task_remote_prefix">远端目录: </string>
+    <string name="home_switch_task">切换任务</string>
+
+    <!-- ══ 4.2 状态检测提示 ══ -->
+    <string name="home_refresh_status">重新检测状态</string>
+    <string name="tip_no_rules">当前无任何规则，请先在【文件管理】中添加映射</string>
+    <string name="tip_no_ip">请先在【设置】中配置远端存储 IP 地址</string>
+    <string name="tip_testing_conn">正在测试远端存储连通性...</string>
+    <string name="tip_scanning_remote">正在扫描远端文件...</string>
+    <string name="tip_conn_failed">无法连接至远端存储服务: %1$s</string>
+    <string name="connection_failed_unknown">无法连接</string>
+    <string name="tip_both_changed">检测到本地与远端均有变动，请按需选择【推送】或【同步】</string>
+    <string name="tip_remote_changed">检测到远端有更新的存档变更 (%1$d 项)，建议执行【同步】</string>
+    <string name="tip_local_changed">检测到本地有未推送的最新存档 (%1$d 项)，建议执行【推送】</string>
+    <string name="tip_fully_synced">本地与远端存档完全同步~已是最新版本！</string>
+    <string name="tip_all_tasks_mode">当前模式：全选所有任务</string>
+
+    <!-- ══ 4.3 推送 / 同步 与实时日志 ══ （完成）-->
+    <string name="btn_push">プッシュ</string>
+    <string name="btn_sync">同期</string>
+    <string name="btn_smart_sync">スマート同期</string>
+    <string name="home_sync_log_title">同期リアルタイムログ：</string>
+    <string name="log_ready">準備完了！【ファイル管理&amp;マッピング】でゲームセーブのマッピングを追加できますよ～</string>
+    <string name="home_push_progress">プッシュ中 (%1$d/%2$d): タスク %3$s...</string>
+    <string name="home_push_failed">タスク %1$s のプッシュに失敗しました: %2$s</string>
+    <string name="home_pull_progress">取得中 (%1$d/%2$d): タスク %3$s...</string>
+    <string name="home_pull_failed">タスク %1$s の同期に失敗しました: %2$s</string>
+
+    <!-- ══════════════════════════════════════════════════════════════ -->
+    <!-- [6] 设置页                                                      -->
+    <!-- ══════════════════════════════════════════════════════════════ -->
+    <!-- ══ 6.1 存储协议配置（页面上部） ══ -->
+    <!-- 顶部协议标题 -->
+    <string name="settings_protocol_smb_title">SMB协议配置</string>
+    <string name="settings_protocol_webdav_title">WebDAV协议配置</string>
+    <string name="settings_switch_protocol_hint">(切换协议)</string>
+    <!-- 协议选择弹窗 -->
+    <string name="settings_protocol_dialog_title">选择存储协议</string>
+    <string name="settings_protocol_smb">SMB (局域网)</string>
+    <string name="settings_protocol_webdav">WebDAV (网盘)</string>
+    <!-- SMB 表单 -->
+    <string name="settings_smb_ip_label">远端地址</string>
+    <string name="settings_smb_ip_placeholder">例如: 192.168.100.91</string>
+    <string name="settings_smb_share_label">共享文件夹名称</string>
+    <string name="settings_smb_share_placeholder">例如: D(整个D盘)或 GameSave</string>
+    <string name="settings_smb_user_label">用户名</string>
+    <string name="settings_smb_user_placeholder">例如: Administrator</string>
+    <string name="settings_smb_pass_label">账户密码</string>
+    <string name="settings_smb_pass_placeholder">无密码留空</string>
+    <!-- WebDAV 表单 -->
+    <string name="settings_webdav_url_label">WebDAV 服务器 URL</string>
+    <string name="settings_webdav_url_placeholder">例如: dav.example.com/dav/</string>
+    <string name="settings_webdav_user_label">WebDAV 账号</string>
+    <string name="settings_webdav_user_placeholder">例如: user@example.com</string>
+    <string name="settings_webdav_pass_label">WebDAV 密码</string>
+    <string name="webdav_presets">选择预设服务器</string>
+    <!-- 密码可见性 -->
+    <string name="password_show">显示密码</string>
+    <string name="password_hide">隐藏密码</string>
+    <!-- 测试连接 -->
+    <string name="settings_test_connection">测试连接</string>
+    <string name="settings_testing">测试中...</string>
+    <string name="settings_testing_connection">正在测试连接...</string>
+    <string name="settings_connection_ok">连接成功！%1$s 存储服务响应正常</string>
+    <string name="settings_connection_failed">连接失败: %1$s</string>
+    <string name="settings_connection_check_config">请检查服务器配置</string>
+
+    <!-- ══ 6.2 常规设置（页面下部，从上到下顺序） ══ （完成）-->
+    <string name="settings_general">一般設置</string>
+    <!-- 显示隐藏文件 （完成）-->
+    <string name="settings_show_hidden_title">隠しファイルを表示</string>
+    <string name="settings_show_hidden_desc">ファイルマネージャーでシステムの隠しファイルを表示します</string>
+    <!-- 独立操作按钮开关 （完成）-->
+    <string name="settings_explicit_actions_title">個別の操作ボタンを使用</string>
+    <string name="settings_explicit_actions_desc">「プッシュ」と「同期」のボタンを個別に表示します</string>
+    <!-- 主题外观 （完成）-->
+    <string name="settings_theme_title">テーマ</string>
+    <string name="settings_theme_system">システムに従う</string>
+    <string name="settings_theme_light">ライトモード</string>
+    <string name="settings_theme_dark">ダークモード</string>
+    <string name="settings_theme_dialog_title">テーマを選択</string>
+    <!-- 系统语言 （完成）-->
+    <string name="settings_language_title">言葉</string>
+    <string name="settings_language_dialog_title">システム言葉を選択</string>
+    <string name="lang_chinese">简体中文 (中国語)</string>
+    <string name="lang_english">English (英語)</string>
+    <string name="lang_japanese">日本語</string>
+
+    <!-- ══ 6.3 关于 ══ -->
+    <string name="settings_about_title">GameSaveSync</string>
+    <string name="settings_about_version">版本 %1$s</string>
+    <string name="settings_about_version_label">版本号: %1$s</string>
+    <string name="settings_check_update">检查更新</string>
+    <string name="settings_checking_update">正在查询 GitHub Releases...</string>
+    <string name="settings_guide">使用指南</string>
+    <string name="settings_guide_title">使用指南</string>
+    <string name="settings_guide_back">返回关于页面</string>
+    <string name="settings_github_link">GitHub仓库 - すみり</string>
+    <!-- 检查更新结果 -->
+    <string name="update_new_version">发现新版本: %1$s！点击此处下载</string>
+    <string name="update_up_to_date">当前已是最新版本 (%1$s)</string>
+    <string name="update_failed_http">获取更新失败 (HTTP %1$d)</string>
+    <string name="update_failed">检查更新失败: %1$s</string>
+    <string name="update_failed_network">网络异常</string>
+
 </resources>
-    <!--
-    ═══════════════════════════════════════════════════════════════
-     GameSS 中文字符串表（默认语言）
-    ═══════════════════════════════════════════════════════════════
-     分组顺序与界面结构一致：
-       [1] 应用信息
-       [2] 底部 Tab / 顶栏标题
-       [3] 通用按钮（多页面共用）
-       [4] 主页 - 状态检测提示
-       [5] 主页 - 任务卡片与按钮
-       [6] 主页 - 任务管理弹窗
-       [7] 主页 - 冲突 / 基准 / 远端异常处理
-       [8] 文件管理页
-       [9] 设置页 - 存储协议配置
-       [10] 设置页 - 常规设置与关于
-       [11] 其他
-    ───────────────────────────────────────────────────────────────
-     维护约定（重要）
-    ───────────────────────────────────────────────────────────────
-     新增文案时，在对应分组内添加，并在该行末尾加标记：
-       zh-new   表示「新加的、英文日语还没翻译」
-       （英文/日文翻译完成后，把该标记删掉即可）
-
-     例：
-       <string name="foo_title">新标题</string> 后面加 zh-new 标记
-       <string name="foo_hint">新提示</string> 后面加 zh-new 标记
-
-     查找所有待翻译项：在本文件搜索 "zh-new"
-    ═══════════════════════════════════════════════════════════════
-    -->

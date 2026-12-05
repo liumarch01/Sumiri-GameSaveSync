@@ -29,16 +29,24 @@ object SyncNotifications {
     // ==================== 通道 ====================
 
     /** 进行中的常驻通知（低重要性：不出横幅、不响铃） */
-    const val CHANNEL_PROGRESS = "gss_sync_progress"
+    const val CHANNEL_PROGRESS = "gss_sync_progress_v2"
 
-    /** 同步结果（默认重要性：会以横幅提示） */
-    const val CHANNEL_RESULT = "gss_sync_result"
+    /** 同步结果（高重要性：保证弹出横幅） */
+    const val CHANNEL_RESULT = "gss_sync_result_v2"
 
-    /** 需要用户到应用内处理（默认重要性：会以横幅提示） */
-    const val CHANNEL_ATTEND = "gss_sync_attend"
+    /** 需要用户到应用内处理（高重要性：保证弹出横幅） */
+    const val CHANNEL_ATTEND = "gss_sync_attend_v2"
 
-    /** 进行中通知的固定 ID（结果通知会复用同一个 ID 覆盖它，避免通知堆叠） */
-    const val NOTIFICATION_ID_SYNC = 1001
+    /** 进行中通知的固定 ID */
+    const val NOTIFICATION_ID_PROGRESS = 1001
+
+    /**
+     * 结果 / 需要处理通知的 ID。
+     *
+     * **必须与进行中通知分开**：若用同一个 ID 覆盖已有通知，
+     * 系统只会更新内容、不会再弹一次横幅，表现为「有声音没横幅」。
+     */
+    const val NOTIFICATION_ID_RESULT = 1002
 
     /** 在 [android.app.Application.onCreate] 中调用一次即可 */
     fun createChannels(context: Context) {
@@ -47,6 +55,12 @@ object SyncNotifications {
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
 
         fun channel(id: String, nameRes: Int, descRes: Int, importance: Int) {
+            // 通道一旦创建，重要性就无法再由代码修改。
+            // 若旧版本用不同重要性建过同名通道，这里先删掉重建，保证本次设置生效。
+            val existing = manager.getNotificationChannel(id)
+            if (existing != null && existing.importance != importance) {
+                manager.deleteNotificationChannel(id)
+            }
             val c = NotificationChannel(id, localized.getString(nameRes), importance)
             c.description = localized.getString(descRes)
             // 用户明确要求「不要小红点」，所有通道一律关闭桌面图标角标
@@ -60,23 +74,25 @@ object SyncNotifications {
             R.string.notif_channel_desc_progress, // 快捷同步进行中的常驻通知
             NotificationManager.IMPORTANCE_LOW
         )
+        // 结果通知与「需要处理」通知都用 HIGH：部分 ROM 会把 DEFAULT 降级成
+        // 仅出现在通知栏、不弹横幅，只有 HIGH 才能稳定弹出横幅。
         channel(
             CHANNEL_RESULT,
             R.string.notif_channel_result, // 同步结果
             R.string.notif_channel_desc_result, // 快捷同步结束后的结果通知
-            NotificationManager.IMPORTANCE_DEFAULT
+            NotificationManager.IMPORTANCE_HIGH
         )
         channel(
             CHANNEL_ATTEND,
             R.string.notif_channel_attend, // 需要到应用内处理
             R.string.notif_channel_desc_attend, // 快捷同步遇到需要您决定的情况，提醒您到应用内处理
-            NotificationManager.IMPORTANCE_DEFAULT
+            NotificationManager.IMPORTANCE_HIGH
         )
     }
 
     // ==================== 通知内容 ====================
 
-    private fun smallIconRes(): Int = R.drawable.ic_stat_sync
+    private fun smallIconRes(): Int = R.drawable.ic_tile_cloud_sync
 
     /** 点击通知 → 打开 GameSS */
     private fun contentIntent(context: Context): PendingIntent {
@@ -112,12 +128,15 @@ object SyncNotifications {
     }
 
     /**
-     * 结束通知（覆盖进行中通知的同一个 ID）。
+     * 结束通知。
      *
      * 正文直接使用原流程的 statusText / error，与应用内实时日志完全同源。
      *
+     * 使用独立的通知 ID（[NOTIFICATION_ID_RESULT]），不覆盖进行中通知，
+     * 否则系统只会更新既有通知而不再弹横幅。
+     *
      * @param channelId 按结果性质选通道：需要用户处理走 [CHANNEL_ATTEND]，
-     *                  正常结束走 [CHANNEL_RESULT]（两者都是默认重要性，都会出横幅）
+     *                  正常结束走 [CHANNEL_RESULT]（两者都是 HIGH，都会出横幅）
      */
     fun buildResult(
         context: Context,
@@ -132,6 +151,8 @@ object SyncNotifications {
             .setStyle(Notification.BigTextStyle().bigText(body))
             .setOngoing(false)
             .setAutoCancel(true)
+            // 确保每次都有提示音与横幅（不因同 ID 更新而被系统降级）
+            .setOnlyAlertOnce(false)
             .build()
     }
 

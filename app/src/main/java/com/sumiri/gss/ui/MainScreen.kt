@@ -7,7 +7,6 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Refresh
@@ -17,6 +16,9 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.LineBreak
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.core.os.LocaleListCompat
 import com.sumiri.gss.R
@@ -78,6 +80,9 @@ fun MainScreen(
     // 加载隐藏文件显示设置
     var showHiddenFiles by remember { mutableStateOf(prefsManager.getShowHiddenFiles()) }
 
+    // 是否使用独立的【推送】【同步】按钮（false = 主页显示「智能同步」）
+    var useExplicitActionButtons by remember { mutableStateOf(prefsManager.getUseExplicitActionButtons()) }
+
     // 加载 Task ID 任务映射列表与当前激活 ID（取消默认规则，未添加时为空列表）
     val defaultLocalPath = remember { Environment.getExternalStorageDirectory().absolutePath }
     var taskList by remember { mutableStateOf(prefsManager.loadTaskList(defaultLocalPath)) }
@@ -103,13 +108,29 @@ fun MainScreen(
                         titleContentColor = MaterialTheme.colorScheme.onSurface
                     ),
                     title = {
-                        // 顶栏用 title_*，与底栏 Tab 的 tab_* 分开，可各自独立改名
+                        // 顶栏用 title_*，与底栏 Tab 的 tab_* 分开，可各自独立改名。
+                        //
+                        // LineBreak(strategy = Balanced, strictness = Normal, wordBreak = Phrase)：
+                        // 只允许在单词边界换行，禁止把单词从中间劈开。
+                        // 否则英文标题（File Manager and Mapping）会在 "Mapping" 的音节边界断开，
+                        // 两个半截单词各自占一行。加上该配置后会优先在 & 或空格处换行。
                         Text(
                             text = when (selectedTab) {
                                 0 -> stringResource(R.string.title_home)
                                 1 -> stringResource(R.string.title_file_manager)
                                 else -> stringResource(R.string.title_settings)
-                            }
+                            },
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            style = LocalTextStyle.current.merge(
+                                TextStyle(
+                                    lineBreak = LineBreak(
+                                        strategy = LineBreak.Strategy.Balanced,
+                                        strictness = LineBreak.Strictness.Normal,
+                                        wordBreak = LineBreak.WordBreak.Phrase
+                                    )
+                                )
+                            )
                         )
                     },
                     actions = {
@@ -165,6 +186,7 @@ fun MainScreen(
                 0 -> HomeScreen(
                     taskList = taskList,
                     activeTaskId = activeTaskId,
+                    useExplicitActionButtons = useExplicitActionButtons,
                     onActiveTaskSelected = { newTaskId ->
                         activeTaskId = newTaskId
                         prefsManager.saveActiveTaskId(newTaskId)
@@ -256,6 +278,11 @@ fun MainScreen(
                     server = currentServer,
                     showHiddenFiles = showHiddenFiles,
                     themeMode = themeMode,
+                    useExplicitActionButtons = useExplicitActionButtons,
+                    onUseExplicitActionButtonsChanged = { useExplicit ->
+                        useExplicitActionButtons = useExplicit
+                        prefsManager.setUseExplicitActionButtons(useExplicit)
+                    },
                     onServerChanged = { newServer, newShare ->
                         currentServer = newServer
                         shareName = newShare

@@ -649,6 +649,8 @@ fun FileManagerScreen(
                                                 storageClient = storageClient,
                                                 server = server,
                                                 shareName = shareName
+                                                // 复制文件夹时内部会无条件跳过 Windows 系统文件，
+                                                // 不受「显示隐藏文件」开关影响
                                             ).onFailure {
                                                 showFastToast(msgCopyFailedFmt.format(item.name)) // 复制失败: %1$s
                                                 return@launch
@@ -831,6 +833,12 @@ fun FileManagerScreen(
     }
 }
 
+/**
+ * 判断是否应视为「系统隐藏项」——仅用于**列表显示**过滤。
+ *
+ * 这些项在文件列表里默认不显示（「显示隐藏文件」开关可临时显示），
+ * 但复制文件夹时的排除规则更严格，见 [isWindowsSystemFile]。
+ */
 private fun isHiddenFile(name: String): Boolean {
     val upper = name.uppercase()
     // 使用 raw 字符串或普通字符串时，$ 会被当作模板起始符，因此 "$RECYCLE" 里的 $ 必须转义
@@ -839,7 +847,30 @@ private fun isHiddenFile(name: String): Boolean {
             upper.startsWith("%RECYCLE") ||
             upper.startsWith(recycleDollar) ||
             upper == "SYSTEM VOLUME INFORMATION" ||
-            upper == "THUMBS.DB"
+            isWindowsSystemFile(name)
+}
+
+/**
+ * Windows 系统文件判断——用于**复制文件夹时无条件排除**。
+ *
+ * 与 [isHiddenFile] 的区别：
+ *  - [isHiddenFile] 只影响列表里是否显示，受「显示隐藏文件」开关控制
+ *  - 本函数用于批量复制：**不管开关状态**，这些文件一律不复制到手机
+ *
+ * 如果用户确实需要其中某个文件，可以对它单独长按 → 复制，
+ * 单文件复制走的是另一条路径，不受本函数限制。
+ */
+private fun isWindowsSystemFile(name: String): Boolean {
+    val upper = name.uppercase()
+    val recycleDollar = "$" + "RECYCLE"
+    return upper == "THUMBS.DB" ||                     // 缩略图缓存（每个目录都可能生成）
+            upper == "DESKTOP.INI" ||                   // 文件夹显示配置
+            upper == "PAGEFILE.SYS" ||                  // 虚拟内存分页文件
+            upper == "HIBERFIL.SYS" ||                  // 休眠文件
+            upper == "SWAPFILE.SYS" ||                  // 交换文件
+            upper == "SYSTEM VOLUME INFORMATION" ||     // 系统卷信息目录
+            upper.startsWith(recycleDollar) ||          // 回收站（$RECYCLE.BIN）
+            upper.startsWith("%RECYCLE")
 }
 
 private fun formatFileSize(bytes: Long): String {
@@ -1295,6 +1326,11 @@ private suspend fun copyLocalDirToRemote(
  *
  * 做法：用 listRemoteFiles 逐层列出子项，目录递归、文件下载。
  *
+ * **系统文件一律排除**：Windows 共享目录里常带 `Thumbs.db`、`desktop.ini` 这类系统文件，
+ * 它们既不是用户数据，也不该被批量带到手机里。复制整个文件夹时**无条件跳过**，
+ * 与「显示隐藏文件」开关无关（开关只影响列表里是否显示）。
+ * 若确实需要某个系统文件，用户可以对它单独长按 → 复制，那条路径不受此限制。
+ *
  * @param remoteDirPath 远端源目录（相对共享根）
  * @param localDir 本地目标目录（不存在会自动创建）
  */
@@ -1312,10 +1348,19 @@ private suspend fun copyRemoteDirToLocal(
 
         val children = client.listRemoteFiles(server, shareName, remoteDirPath).getOrThrow()
         for (child in children) {
+            // 复制文件夹时一律跳过 Windows 系统文件（不看「显示隐藏文件」开关）。
+            // 需要这些文件时，用户可以单独长按该文件 → 复制。
+            if (isWindowsSystemFile(child.name)) continue
             val childLocal = File(localDir, child.name)
             if (child.isDirectory) {
                 // 递归子目录
-                copyRemoteDirToLocal(child.path, childLocal, client, server, shareName).getOrThrow()
+                copyRemoteDirToLocal(
+                    remoteDirPath = child.path,
+                    localDir = childLocal,
+                    storageClient = client,
+                    server = server,
+                    shareName = shareName
+                ).getOrThrow()
             } else {
                 childLocal.parentFile?.mkdirs()
                 childLocal.outputStream().use { output ->

@@ -46,6 +46,9 @@ object TileSyncRunner {
         val app = context.applicationContext
         scope.launch {
             var result: NotifySpec? = null
+            // 先挂上「同步中」通知。此前走前台服务时由 startForeground 顺带显示，
+            // 改成进程内执行后这里必须自己发，否则同步期间通知栏什么都没有。
+            SyncNotificationPoster.showProgress(app)
             try {
                 result = runOnce(app)
             } catch (e: Exception) {
@@ -61,6 +64,7 @@ object TileSyncRunner {
             } finally {
                 SyncRunState.release()
                 SyncTileService.refreshStates()
+                // post() 内部会先取消「同步中」那条，再发结果通知
                 result?.let { SyncNotificationPoster.post(app, it) }
                 Log.d(TAG, "finished")
             }

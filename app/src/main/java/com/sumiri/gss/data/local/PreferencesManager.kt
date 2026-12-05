@@ -194,6 +194,20 @@ class PreferencesManager(context: Context) {
         return prefs.getBoolean("show_hidden_files", false)
     }
 
+    /**
+     * 是否使用「独立的推送 / 同步按钮」。
+     *
+     * - false（默认）：主页显示一个「智能同步」大按钮，自动判断该推送还是该同步
+     * - true：主页显示原来那组独立的【推送】【同步】按钮
+     */
+    fun setUseExplicitActionButtons(useExplicit: Boolean) {
+        prefs.edit().putBoolean("use_explicit_action_buttons", useExplicit).apply()
+    }
+
+    fun getUseExplicitActionButtons(): Boolean {
+        return prefs.getBoolean("use_explicit_action_buttons", false)
+    }
+
     fun setThemeMode(mode: String) {
         prefs.edit().putString("theme_mode", mode).apply()
     }

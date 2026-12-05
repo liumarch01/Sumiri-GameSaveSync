@@ -16,6 +16,7 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -86,7 +87,9 @@ fun HomeScreen(
     onActiveTaskSelected: (String) -> Unit,
     onTaskDeleted: (SyncTask) -> Unit,
     onTaskRenamed: (SyncTask, String) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    /** true = 显示独立的【推送】【同步】按钮；false = 显示一个「智能同步」按钮 */
+    useExplicitActionButtons: Boolean = true
 ) {
     val context = LocalContext.current // 仅用于传给 SyncController / SMB 客户端，不在此读取字符串资源
     val coroutineScope = rememberCoroutineScope()
@@ -440,110 +443,231 @@ fun HomeScreen(
             }
         }
 
-        // 推送与同步按钮
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Button(
-                onClick = {
-                    coroutineScope.launch {
-                        isOperating = true
-                        val tasksToSync = if (isSyncAllMode) taskList else listOfNotNull(currentTask)
-                        for ((index, taskItem) in tasksToSync.withIndex()) {
-                            val targetLocalDir = File(taskItem.localUri)
-                            targetLocalDir.mkdirs()
-                            // 按该任务自己的协议解析服务器
-                            val (taskServer, taskShare) = serverForTask(taskItem)
-                            logText = msgPushProgressFmt.format(index + 1, tasksToSync.size, taskItem.id) // 正在推送 (%1$d/%2$d): Task %3$s...
-                            syncController.pushToSmb(context, taskItem, taskServer, taskShare, targetLocalDir).collect { progress ->
-                                // 冲突 / 需要选择基准：记下现场，等循环结束后弹窗
-                                if (progress.conflicts.isNotEmpty()) {
-                                    pendingConflicts = progress.conflicts
-                                    conflictTask = taskItem
-                                }
-                                if (progress.needsBaseRebuildChoice) {
-                                    rebuildChoiceTask = taskItem
-                                    rebuildIsWipedOut = progress.remoteWipedOut
-                                }
-                                // 远端文件缺失：弹窗让用户决定是删除本地还是重新上传
-                                if (progress.remoteHasDeletedFiles && progress.remoteDeletedFiles.isNotEmpty()) {
-                                    remoteDeletedTask = taskItem
-                                    remoteDeletedList = progress.remoteDeletedFiles
-                                }
-                                // 远端存在来源未知的文件：弹窗让用户选择同步或删除
-                                if (progress.remoteAddedOutside.isNotEmpty()) {
-                                    remoteAddedTask = taskItem
-                                    remoteAddedList = progress.remoteAddedOutside
-                                }
-                                logText = progress.error?.let {
-                                    msgPushFailedFmt.format(taskItem.id, it) // 任务 %1$s 推送失败: %2$s
-                                } ?: progress.statusText
-                            }
-                            // 出现需要用户决策的情况时，停止后续任务
-                            if (pendingConflicts.isNotEmpty() || rebuildChoiceTask != null || remoteDeletedTask != null || remoteAddedTask != null) break
-                        }
-                        refreshTrigger++
-                        isOperating = false
-                    }
-                },
-                enabled = !isOperating && isSmbAvailable && taskList.isNotEmpty(),
-                modifier = Modifier
-                    .weight(1f)
-                    .height(56.dp)
-            ) {
-                Icon(Icons.Default.CloudUpload, contentDescription = null)
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(stringResource(R.string.btn_push))
-            }
+        // ==================== 操作入口 ====================
+        //
+        // 推送 / 同步的执行逻辑抽成两个共用 lambda：
+        //  - 开关打开时：两个独立按钮各调一个
+        //  - 开关关闭时：「智能同步」按钮先校验、再按结论调用其中之一
+        //
+        // 这样无论界面显示几种按钮，底层流程只有一份，不会出现两套行为。
 
-            Button(
-                onClick = {
-                    coroutineScope.launch {
-                        isOperating = true
-                        val tasksToSync = if (isSyncAllMode) taskList else listOfNotNull(currentTask)
-                        for ((index, taskItem) in tasksToSync.withIndex()) {
-                            val targetLocalDir = File(taskItem.localUri)
-                            targetLocalDir.mkdirs()
-                            // 按该任务自己的协议解析服务器
-                            val (taskServer, taskShare) = serverForTask(taskItem)
-                            logText = msgPullProgressFmt.format(index + 1, tasksToSync.size, taskItem.id) // 正在拉取 (%1$d/%2$d): Task %3$s...
-                            syncController.pullFromSmb(context, taskItem, taskServer, taskShare, targetLocalDir).collect { progress ->
-                                if (progress.conflicts.isNotEmpty()) {
-                                    pendingConflicts = progress.conflicts
-                                    conflictTask = taskItem
-                                }
-                                if (progress.needsBaseRebuildChoice) {
-                                    rebuildChoiceTask = taskItem
-                                    rebuildIsWipedOut = progress.remoteWipedOut
-                                }
-                                if (progress.remoteHasDeletedFiles && progress.remoteDeletedFiles.isNotEmpty()) {
-                                    remoteDeletedTask = taskItem
-                                    remoteDeletedList = progress.remoteDeletedFiles
-                                }
-                                // 远端存在来源未知的文件：弹窗让用户选择同步或删除
-                                if (progress.remoteAddedOutside.isNotEmpty()) {
-                                    remoteAddedTask = taskItem
-                                    remoteAddedList = progress.remoteAddedOutside
-                                }
-                                logText = progress.error?.let {
-                                    msgPullFailedFmt.format(taskItem.id, it) // 任务 %1$s 同步失败: %2$s
-                                } ?: progress.statusText
-                            }
-                            if (pendingConflicts.isNotEmpty() || rebuildChoiceTask != null || remoteDeletedTask != null || remoteAddedTask != null) break
+        /** 执行推送方向，并把需要决策的情况记录到弹窗状态 */
+        val runPush: () -> Unit = {
+            coroutineScope.launch {
+                isOperating = true
+                val tasksToSync = if (isSyncAllMode) taskList else listOfNotNull(currentTask)
+                for ((index, taskItem) in tasksToSync.withIndex()) {
+                    val targetLocalDir = File(taskItem.localUri)
+                    targetLocalDir.mkdirs()
+                    // 按该任务自己的协议解析服务器
+                    val (taskServer, taskShare) = serverForTask(taskItem)
+                    logText = msgPushProgressFmt.format(index + 1, tasksToSync.size, taskItem.id) // 正在推送 (%1$d/%2$d): Task %3$s...
+                    syncController.pushToSmb(context, taskItem, taskServer, taskShare, targetLocalDir).collect { progress ->
+                        // 冲突 / 需要选择基准：记下现场，等循环结束后弹窗
+                        if (progress.conflicts.isNotEmpty()) {
+                            pendingConflicts = progress.conflicts
+                            conflictTask = taskItem
                         }
-                        refreshTrigger++
-                        isOperating = false
+                        if (progress.needsBaseRebuildChoice) {
+                            rebuildChoiceTask = taskItem
+                            rebuildIsWipedOut = progress.remoteWipedOut
+                        }
+                        // 远端文件缺失：弹窗让用户决定是删除本地还是重新上传
+                        if (progress.remoteHasDeletedFiles && progress.remoteDeletedFiles.isNotEmpty()) {
+                            remoteDeletedTask = taskItem
+                            remoteDeletedList = progress.remoteDeletedFiles
+                        }
+                        // 远端存在来源未知的文件：弹窗让用户选择同步或删除
+                        if (progress.remoteAddedOutside.isNotEmpty()) {
+                            remoteAddedTask = taskItem
+                            remoteAddedList = progress.remoteAddedOutside
+                        }
+                        logText = progress.error?.let {
+                            msgPushFailedFmt.format(taskItem.id, it) // 任务 %1$s 推送失败: %2$s
+                        } ?: progress.statusText
                     }
-                },
+                    // 出现需要用户决策的情况时，停止后续任务
+                    if (pendingConflicts.isNotEmpty() || rebuildChoiceTask != null || remoteDeletedTask != null || remoteAddedTask != null) break
+                }
+                refreshTrigger++
+                isOperating = false
+            }
+        }
+
+        /** 执行同步（拉取）方向，并把需要决策的情况记录到弹窗状态 */
+        val runPull: () -> Unit = {
+            coroutineScope.launch {
+                isOperating = true
+                val tasksToSync = if (isSyncAllMode) taskList else listOfNotNull(currentTask)
+                for ((index, taskItem) in tasksToSync.withIndex()) {
+                    val targetLocalDir = File(taskItem.localUri)
+                    targetLocalDir.mkdirs()
+                    // 按该任务自己的协议解析服务器
+                    val (taskServer, taskShare) = serverForTask(taskItem)
+                    logText = msgPullProgressFmt.format(index + 1, tasksToSync.size, taskItem.id) // 正在拉取 (%1$d/%2$d): Task %3$s...
+                    syncController.pullFromSmb(context, taskItem, taskServer, taskShare, targetLocalDir).collect { progress ->
+                        if (progress.conflicts.isNotEmpty()) {
+                            pendingConflicts = progress.conflicts
+                            conflictTask = taskItem
+                        }
+                        if (progress.needsBaseRebuildChoice) {
+                            rebuildChoiceTask = taskItem
+                            rebuildIsWipedOut = progress.remoteWipedOut
+                        }
+                        if (progress.remoteHasDeletedFiles && progress.remoteDeletedFiles.isNotEmpty()) {
+                            remoteDeletedTask = taskItem
+                            remoteDeletedList = progress.remoteDeletedFiles
+                        }
+                        // 远端存在来源未知的文件：弹窗让用户选择同步或删除
+                        if (progress.remoteAddedOutside.isNotEmpty()) {
+                            remoteAddedTask = taskItem
+                            remoteAddedList = progress.remoteAddedOutside
+                        }
+                        logText = progress.error?.let {
+                            msgPullFailedFmt.format(taskItem.id, it) // 任务 %1$s 同步失败: %2$s
+                        } ?: progress.statusText
+                    }
+                    if (pendingConflicts.isNotEmpty() || rebuildChoiceTask != null || remoteDeletedTask != null || remoteAddedTask != null) break
+                }
+                refreshTrigger++
+                isOperating = false
+            }
+        }
+
+        /**
+         * 智能同步：先校验（与磁贴同一份 SyncInspector），再决定走推送还是同步。
+         *
+         * 需要用户决策时不再直接开弹窗，而是把该方向交给 runPush / runPull ——
+         * 原流程本身会发出对应标记并弹出原有的弹窗，用户选完即完成该操作，
+         * 不需要再切回独立按钮。
+         */
+        val runSmartSync: () -> Unit = {
+            coroutineScope.launch {
+                val taskItem = currentTask
+                if (taskItem == null) {
+                    logText = msgNoRules
+                    return@launch
+                }
+                isOperating = true
+                val (taskServer, taskShare) = serverForTask(taskItem)
+                logText = msgScanningRemote
+                val inspection = SyncInspector.inspect(
+                    context = context,
+                    task = taskItem,
+                    server = taskServer,
+                    shareName = taskShare,
+                    controller = syncController,
+                    // 与应用内刷新一致：允许静默补回丢失的远端清单
+                    allowManifestRebuild = true,
+                    onProgress = { text -> logText = text }
+                )
+                isOperating = false
+
+                if (inspection == null) {
+                    // 远端扫描失败，无法判断方向
+                    logText = msgConnFailedFmt.format(msgUnknownReason) // 无法连接至远端存储服务: %1$s
+                    return@launch
+                }
+
+                // ① 需要用户决策：交给原流程触发原有的弹窗（用户选完即完成）
+                if (inspection.needsUserDecision) {
+                    // 冲突、远端删除、来源未知都由推送方向的拦截逻辑给出；
+                    // 基准丢失/远端被清空两个方向都会给出，用推送方向足够。
+                    runPush()
+                    return@launch
+                }
+
+                // ② 按校验结论定向执行
+                when {
+                    // 两边都有改动：应用内原逻辑也是提示用户自行选择方向
+                    inspection.hasLocalChanges && inspection.hasRemoteChanges ->
+                        logText = msgBothChanged
+
+                    inspection.hasLocalChanges -> runPush()
+                    inspection.hasRemoteChanges -> runPull()
+
+                    // ③ 两端一致
+                    else -> logText = msgFullySynced
+                }
+            }
+        }
+
+        // 图标 + 文字作为整体在最外层做水平位移：
+        // Button 默认居中，但图标本身右侧留白较多，居中后视觉重心偏右，
+        // 统一往左挪 4dp 让整体看起来居中。
+        val actionRowOffset = Modifier.offset(x = (-4).dp)
+
+        // ==================== 操作按钮 ====================
+        //
+        // 开关打开：两个独立按钮（原来的界面）
+        // 开关关闭：一个「智能同步」大按钮，点了自动判定该推送还是该同步
+        if (useExplicitActionButtons) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Button(
+                    onClick = runPush,
+                    enabled = !isOperating && isSmbAvailable && taskList.isNotEmpty(),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(56.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = actionRowOffset
+                    ) {
+                        Icon(
+                            Icons.Default.CloudUpload,
+                            contentDescription = null,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(stringResource(R.string.btn_push)) // 推送
+                    }
+                }
+
+                Button(
+                    onClick = runPull,
+                    enabled = !isOperating && isSmbAvailable && taskList.isNotEmpty(),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(56.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = actionRowOffset
+                    ) {
+                        Icon(
+                            Icons.Default.CloudDownload,
+                            contentDescription = null,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(stringResource(R.string.btn_sync)) // 同步
+                    }
+                }
+            }
+        } else {
+            Button(
+                onClick = runSmartSync,
                 enabled = !isOperating && isSmbAvailable && taskList.isNotEmpty(),
                 modifier = Modifier
-                    .weight(1f)
+                    .fillMaxWidth()
                     .height(56.dp)
             ) {
-                Icon(Icons.Default.CloudDownload, contentDescription = null)
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(stringResource(R.string.btn_sync))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = actionRowOffset
+                ) {
+                    Icon(
+                        Icons.Default.Sync,
+                        contentDescription = null,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(stringResource(R.string.btn_smart_sync)) // 智能同步
+                }
             }
         }
 
@@ -642,14 +766,19 @@ fun HomeScreen(
                                         )
                                 ) {
                                     Column(modifier = Modifier.padding(12.dp)) {
-                                        // 协议标签已移到弹窗标题栏，这里只显示任务名称，
-                                        // 不再需要 Row 包裹（原来是为了让标签右对齐）。
-                                        Text(
-                                            text = stringResource(R.string.home_task_rule_name_prefix) + task.id, // 规则名称: 
-                                            style = MaterialTheme.typography.titleSmall,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
+                                        // 任务名 + 协议标签：同名任务可能分别属于 SMB 与 WebDAV，
+                                        // 必须让用户一眼看出这条是哪个协议，避免选错。
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Text(
+                                                text = stringResource(R.string.home_task_rule_name_prefix) + task.id, // 规则名称: 
+                                                style = MaterialTheme.typography.titleSmall,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f, fill = false)
+                                            )
+                                            Spacer(modifier = Modifier.width(8.dp))
+                                            ProtocolBadge(protocol = task.protocol)
+                                        }
                                         Text(
                                             text = stringResource(R.string.home_task_local_prefix_short) + task.localUri, // 本地: 
                                             style = MaterialTheme.typography.bodySmall
