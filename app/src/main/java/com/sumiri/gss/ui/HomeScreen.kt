@@ -140,6 +140,8 @@ fun HomeScreen(
     var rebuildChoiceTask by remember { mutableStateOf<SyncTask?>(null) }
     // 触发基准选择的场景是否为「远端被整体清空」
     var rebuildIsWipedOut by remember { mutableStateOf(false) }
+    // 触发基准选择的场景是否为「本地与远端都有改动（并发修改）」
+    var rebuildIsConcurrent by remember { mutableStateOf(false) }
     // 远端文件缺失：需要用户决定是删除本地还是重新上传
     var remoteDeletedTask by remember { mutableStateOf<SyncTask?>(null) }
     var remoteDeletedList by remember { mutableStateOf<List<FileEntry>>(emptyList()) }
@@ -471,6 +473,7 @@ fun HomeScreen(
                         if (progress.needsBaseRebuildChoice) {
                             rebuildChoiceTask = taskItem
                             rebuildIsWipedOut = progress.remoteWipedOut
+                            rebuildIsConcurrent = progress.hasConcurrentChanges
                         }
                         // 远端文件缺失：弹窗让用户决定是删除本地还是重新上传
                         if (progress.remoteHasDeletedFiles && progress.remoteDeletedFiles.isNotEmpty()) {
@@ -513,6 +516,7 @@ fun HomeScreen(
                         if (progress.needsBaseRebuildChoice) {
                             rebuildChoiceTask = taskItem
                             rebuildIsWipedOut = progress.remoteWipedOut
+                            rebuildIsConcurrent = progress.hasConcurrentChanges
                         }
                         if (progress.remoteHasDeletedFiles && progress.remoteDeletedFiles.isNotEmpty()) {
                             remoteDeletedTask = taskItem
@@ -579,9 +583,12 @@ fun HomeScreen(
 
                 // ② 按校验结论定向执行
                 when {
-                    // 两边都有改动：应用内原逻辑也是提示用户自行选择方向
-                    inspection.hasLocalChanges && inspection.hasRemoteChanges ->
-                        logText = msgBothChanged
+                    // 两边都有改动：不另做决策，直接交给原有的推送流程。
+                    //
+                    // 原流程本身就有完整的防护：发现远端有更新时会给出提示而不会盲目覆盖，
+                    // 遇到冲突/基准等真正需要用户拍板的情况会弹出对应弹窗。
+                    // 这样智能同步与点【推送】的行为完全一致，不会出现两套判断。
+                    inspection.hasLocalChanges && inspection.hasRemoteChanges -> runPush()
 
                     inspection.hasLocalChanges -> runPush()
                     inspection.hasRemoteChanges -> runPull()
@@ -1307,20 +1314,20 @@ fun HomeScreen(
             },
             title = {
                 Text(
-                    if (rebuildIsWipedOut) {
-                        stringResource(R.string.rebuild_wiped_title) // 远端存档已被清空
-                    } else {
-                        stringResource(R.string.rebuild_dialog_title) // 选择基准版本
+                    when {
+                        rebuildIsWipedOut -> stringResource(R.string.rebuild_wiped_title) // 远端存档已被清空
+                        rebuildIsConcurrent -> stringResource(R.string.concurrent_dialog_title) // 本地与远端都有改动
+                        else -> stringResource(R.string.rebuild_dialog_title) // 选择基准版本
                     }
                 )
             },
             text = {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     Text(
-                        if (rebuildIsWipedOut) {
-                            stringResource(R.string.rebuild_wiped_message) // 远端目录中已没有任何文件与清单…
-                        } else {
-                            stringResource(R.string.rebuild_dialog_message) // 本地与远端都有存档，但缺少同步基准…
+                        when {
+                            rebuildIsWipedOut -> stringResource(R.string.rebuild_wiped_message) // 远端目录中已没有任何文件与清单…
+                            rebuildIsConcurrent -> stringResource(R.string.concurrent_dialog_message) // 两边都相对上次同步做过修改…
+                            else -> stringResource(R.string.rebuild_dialog_message) // 本地与远端都有存档，但缺少同步基准…
                         }
                     )
                     OperatingProgress(visible = isOperating, text = operatingText)
@@ -1349,6 +1356,7 @@ fun HomeScreen(
                             }
                             rebuildChoiceTask = null
                             rebuildIsWipedOut = false
+                            rebuildIsConcurrent = false
                             refreshTrigger++
                             isOperating = false
                             operatingText = ""
@@ -1391,6 +1399,7 @@ fun HomeScreen(
                                     }
                                     rebuildChoiceTask = null
                                     rebuildIsWipedOut = false
+                            rebuildIsConcurrent = false
                                     refreshTrigger++
                                     isOperating = false
                                     operatingText = ""
@@ -1404,6 +1413,7 @@ fun HomeScreen(
                     TextButton(onClick = {
                         rebuildChoiceTask = null
                         rebuildIsWipedOut = false
+                            rebuildIsConcurrent = false
                         logText = msgCommonCancel
                     }, enabled = !isOperating) {
                         Text(

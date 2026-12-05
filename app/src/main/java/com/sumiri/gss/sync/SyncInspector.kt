@@ -38,14 +38,22 @@ data class TaskInspection(
     /** 远端 manifest 丢失但内容一致，检测阶段可静默补回 */
     val remoteManifestRebuilt: Boolean,
     /** 远端 manifest 丢失（已重建或需重建） */
-    val remoteManifestLost: Boolean
+    val remoteManifestLost: Boolean,
+    /**
+     * 本地与远端都相对 base 有过改动（并发修改）。
+     *
+     * 为 true 时不能逐文件合并，必须整体选边（以本地为准 / 以远端为准），
+     * 否则会产生两台设备都没做过的「混合档」。
+     */
+    val hasConcurrentChanges: Boolean = false
 ) {
     /** 是否存在必须由用户到应用内决策的情况 */
     val needsUserDecision: Boolean
         get() = conflicts > 0 ||
             needsBaseRebuildChoice ||
             remoteDeleted > 0 ||
-            remoteAddedOutside > 0
+            remoteAddedOutside > 0 ||
+            hasConcurrentChanges
 
     /** 本地需要推送 */
     val hasLocalChanges: Boolean get() = localChanges > 0
@@ -154,7 +162,8 @@ object SyncInspector {
             remoteDeleted = diff3Way.remoteDeletedButLocalExists.size,
             remoteAddedOutside = diff3Way.remoteAddedOutsideApp.size,
             remoteManifestRebuilt = false,
-            remoteManifestLost = diff3Way.remoteManifestMissing
+            remoteManifestLost = diff3Way.remoteManifestMissing,
+            hasConcurrentChanges = diff3Way.hasConcurrentChanges
         )
     }
 }

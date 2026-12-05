@@ -64,7 +64,20 @@ data class Diff3WayResult(
      * 此时远端状态已通过真实扫描 + 重新计算 MD5 重建，
      * 需要告知用户「基准已重建」，避免用户以为一切正常。
      */
-    val remoteManifestMissing: Boolean = false
+    val remoteManifestMissing: Boolean = false,
+    /**
+     * 本地与远端都相对 base 发生过改动（并发修改）。
+     *
+     * 只要为 true，就**不能**把两边改动逐文件合并：
+     * 例如设备1 删了 a、设备2 删了 b，合并结果 c 是两台设备都没做过的状态，
+     * 属于「混合档」。正确做法是让用户整体选择以哪一边为准。
+     *
+     * 判定只看「有没有改动」，不看改的是不是同一个文件：
+     *  - 本地新增/修改/删除任意一项
+     *  - 远端新增/修改/删除任意一项
+     * 两者同时成立即为并发修改。
+     */
+    val hasConcurrentChanges: Boolean = false
 ) {
     /** 推送是否可安全执行（有冲突则不应直接执行） */
     val canPushSafely: Boolean get() = conflicts.isEmpty() && !needsBaseRebuildChoice
@@ -283,6 +296,30 @@ object DiffEngine {
             }
         }
 
+        // ==================== 3. 并发修改判定 ====================
+        //
+        // 只要本地和远端都相对 base 有过改动，就不允许逐文件合并——
+        // 那会造出一个两台设备都没做过的「混合档」。
+        //
+        // 本地改动 = 上传 + 删除远端 + 冲突 + 远端还留着的本地删除（remoteDeletedNormally 反过来）
+        // 远端改动 = 下载 + 删除本地 + 冲突 + 远端单方面删除（remoteDeletedNormally / remoteOnlyDeletedFiles）
+        //
+        // 这里直接统计“有没有任何一边改过”，比逐文件判断更严格也更安全。
+        val localChangedAny = pushUpload.isNotEmpty() ||
+            pushDeleteRemote.isNotEmpty() ||
+            conflicts.isNotEmpty() ||
+            remoteDeletedNormally.isNotEmpty() ||
+            remoteOnlyDeletedFiles.isNotEmpty()
+
+        val remoteChangedAny = pullDownload.isNotEmpty() ||
+            pullDeleteLocal.isNotEmpty() ||
+            conflicts.isNotEmpty() ||
+            remoteDeletedNormally.isNotEmpty() ||
+            remoteOnlyDeletedFiles.isNotEmpty() ||
+            remoteAddedOutsideList.isNotEmpty()
+
+        val hasConcurrentChanges = localChangedAny && remoteChangedAny
+
         return Diff3WayResult(
             pushUpload = pushUpload.distinctBy { it.relativePath },
             pushDeleteRemote = pushDeleteRemote.distinctBy { it.relativePath },
@@ -293,7 +330,8 @@ object DiffEngine {
             remoteDeletedButLocalExists = remoteOnlyDeletedFiles.distinctBy { it.relativePath },
             remoteDeletedNormally = remoteDeletedNormally.distinctBy { it.relativePath },
             remoteAddedOutsideApp = remoteAddedOutsideList.distinctBy { it.relativePath },
-            remoteManifestMissing = remoteManifestMissing
+            remoteManifestMissing = remoteManifestMissing,
+            hasConcurrentChanges = hasConcurrentChanges
         )
     }
 }

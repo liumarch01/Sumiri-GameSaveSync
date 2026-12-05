@@ -104,6 +104,9 @@
     <!-- 选择基准版本弹窗（base 丢失） -->
     <string name="rebuild_dialog_title">选择基准版本</string>
     <string name="rebuild_dialog_message">本地与远端都有存档，但缺少同步基准（首次同步或基准已丢失），请选择以哪一边为准：</string>
+    <!-- 本地与远端都有改动（并发修改）：不能逐文件合并，必须整体选边，否则会形成混合档 -->
+    <string name="concurrent_dialog_title">本地与远端都有改动</string> <!-- zh-new -->
+    <string name="concurrent_dialog_message">两边都相对上次同步做过修改。逐文件合并会把两边的改动混在一起、得到两边都没做过的状态，因此需要整体以其中一边为准：</string> <!-- zh-new -->
     <string name="rebuild_use_local">以本地为准（覆盖远端）</string>
     <string name="rebuild_use_remote">以远端为准（覆盖本地）</string>
     <string name="tip_rebuild_needed">缺少同步基准，需先选择以哪边为准</string>
@@ -180,6 +183,7 @@
     <string name="fm_toast_copied_to_local">已成功复制到本地: %1$s</string>
     <string name="fm_toast_remote_need_copy_first">远端文件需先复制到本地才能打开</string>
     <string name="fm_toast_copy_failed">复制失败: %1$s</string>
+    <string name="fm_toast_copy_failed_reason">复制失败: %1$s（%2$s）</string> <!-- zh-new -->
     <!-- ══ 5.9 创建映射规则弹窗 ══ -->
     <string name="fm_create_mapping_title">创建文件映射规则</string>
     <string name="fm_create_mapping_local_label">映射当前本地路径</string>

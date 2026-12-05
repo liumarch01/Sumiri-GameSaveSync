@@ -131,6 +131,7 @@ fun FileManagerScreen(
     val msgCopiedToLocalFmt = stringResource(R.string.fm_toast_copying_to_local)               // 正在复制到本地: %1$s...
     val msgCopyToLocalDoneFmt = stringResource(R.string.fm_toast_copied_to_local)              // 已成功复制到本地: %1$s
     val msgCopyFailedFmt = stringResource(R.string.fm_toast_copy_failed)                       // 复制失败: %1$s
+    val msgCopyFailedReasonFmt = stringResource(R.string.fm_toast_copy_failed_reason)          // 复制失败: %1$s（%2$s）
     val msgRemoteNeedCopyFirst = stringResource(R.string.fm_toast_remote_need_copy_first)      // 远端文件需先复制到本地才能打开
 
     // 存储权限检查与申请 launcher
@@ -481,13 +482,31 @@ fun FileManagerScreen(
                         },
                         onRenameClick = { showRenameDialog = true },
                         onDeleteClick = { showDeleteDialog = true },
+                        // 指示器只在「用户手拉的那一侧」显示；数据则是两侧一起刷新
                         isRefreshing = isLocalRefreshing,
                         onRefresh = {
+                            // 下拉刷新同时刷新左右两栏：
+                            // 用户拉一下是希望「整个界面都拿到最新状态」，
+                            // 只刷新本侧会让人误以为另一侧没有变化。
+                            // 但刷新指示器只在本侧显示，不污染另一侧的外观。
                             isLocalRefreshing = true
                             coroutineScope.launch {
-                                // 本地列表由 refreshCounter 触发重建，这里稍作延迟以便看到刷新指示器
-                                delay(300)
+                                // 本地列表由 refreshCounter 触发重建
                                 refreshCounter++
+
+                                // 远端目录也重新拉取（静默：不设置 isRemoteRefreshing）
+                                remoteError = null
+                                val res = storageClient.listRemoteFiles(server, shareName, currentRemotePath)
+                                res.onSuccess { list ->
+                                    remoteFiles = list
+                                        .filter { item -> showHiddenFiles || !isHiddenFile(item.name) }
+                                        .sortedWith(compareBy({ !it.isDirectory }, { it.name.lowercase() }))
+                                }.onFailure { err ->
+                                    remoteError = err.message ?: msgRemoteError // 读取远端目录失败
+                                }
+
+                                // 稍作延迟，让用户看到本侧的刷新指示器
+                                delay(300)
                                 isLocalRefreshing = false
                             }
                         }
@@ -651,15 +670,26 @@ fun FileManagerScreen(
                                                 shareName = shareName
                                                 // 复制文件夹时内部会无条件跳过 Windows 系统文件，
                                                 // 不受「显示隐藏文件」开关影响
-                                            ).onFailure {
-                                                showFastToast(msgCopyFailedFmt.format(item.name)) // 复制失败: %1$s
+                                            ).onFailure { err ->
+                                                // 带上真实失败原因，便于定位是哪一个文件、什么错误
+                                                showFastToast(
+                                                    msgCopyFailedReasonFmt.format(
+                                                        item.name,
+                                                        err.message ?: err.javaClass.simpleName
+                                                    )
+                                                )
                                                 return@launch
                                             }
                                         } else {
                                             targetLocalFile.outputStream().use { output ->
                                                 storageClient.downloadFile(server, shareName, item.path, output)
-                                                    .onFailure {
-                                                        showFastToast(msgCopyFailedFmt.format(item.name)) // 复制失败: %1$s
+                                                    .onFailure { err ->
+                                                        showFastToast(
+                                                            msgCopyFailedReasonFmt.format(
+                                                                item.name,
+                                                                err.message ?: err.javaClass.simpleName
+                                                            )
+                                                        )
                                                         return@launch
                                                     }
                                             }
@@ -670,8 +700,10 @@ fun FileManagerScreen(
                                 },
                                 onRenameClick = { showRenameDialog = true },
                                 onDeleteClick = { showDeleteDialog = true },
+                                // 指示器只在「用户手拉的那一侧」显示；数据则是两侧一起刷新
                                 isRefreshing = isRemoteRefreshing,
                                 onRefresh = {
+                                    // 与左窗口一致：数据两侧一起刷新，指示器只显示在本侧
                                     isRemoteRefreshing = true
                                     coroutineScope.launch {
                                         // 重新拉取当前远端目录，保留当前路径
@@ -684,6 +716,11 @@ fun FileManagerScreen(
                                         }.onFailure { err ->
                                             remoteError = err.message ?: msgRemoteError // 读取远端目录失败
                                         }
+
+                                        // 本地列表静默重建（不设置 isLocalRefreshing）
+                                        refreshCounter++
+
+                                        delay(300)
                                         isRemoteRefreshing = false
                                     }
                                 }

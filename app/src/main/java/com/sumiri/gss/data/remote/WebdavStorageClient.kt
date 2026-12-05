@@ -44,6 +44,15 @@ class WebdavStorageClient(private val gson: Gson = Gson()) : StorageClient {
 
         private const val TIMEOUT_SECONDS = 30L
 
+        /**
+         * 数据流拷贝缓冲区大小（上传 / 下载共用）。
+         *
+         * 下载原先用 `copyTo` 的默认 8KB，上传是 64KB，两者不一致；
+         * 统一到 128KB 后，大文件传输的读写次数大幅减少，
+         * 对高延迟链路（如直连欧洲服务器）尤其明显。
+         */
+        private const val COPY_BUFFER_SIZE = 128 * 1024
+
         /** getlastmodified 的备用日期格式（部分服务器不返回标准 RFC-1123） */
         private val EXTRA_DATE_PATTERNS = listOf(
             DateTimeFormatter.ofPattern("EEEE, dd-MMM-yy HH:mm:ss zzz", java.util.Locale.US),
@@ -401,7 +410,7 @@ class WebdavStorageClient(private val gson: Gson = Gson()) : StorageClient {
                 override fun contentType() = OCTET_MEDIA_TYPE
                 override fun contentLength() = -1L
                 override fun writeTo(sink: BufferedSink) {
-                    val buffer = ByteArray(64 * 1024)
+                    val buffer = ByteArray(COPY_BUFFER_SIZE)
                     while (true) {
                         val read = inputStream.read(buffer)
                         if (read == -1) break
@@ -428,9 +437,17 @@ class WebdavStorageClient(private val gson: Gson = Gson()) : StorageClient {
             execute(request).use { response ->
                 if (!response.isSuccessful) error("下载失败: HTTP ${response.code}")
                 val body = response.body ?: error("下载失败: 响应体为空")
-                body.byteStream().use { it.copyTo(outputStream) }
+                // 用 128KB 缓冲区替代 copyTo 的默认 8KB
+                body.byteStream().use { input ->
+                    val buffer = ByteArray(COPY_BUFFER_SIZE)
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read == -1) break
+                        outputStream.write(buffer, 0, read)
+                    }
+                }
             }
-            // 显式返回 Unit：copyTo 返回的是拷贝的字节数，不能作为 block 的返回值
+            // 显式返回 Unit，与方法的返回类型保持一致
             Unit
         }.mapFailure { translateException(it) }
     }

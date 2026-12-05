@@ -42,7 +42,14 @@ data class SyncProgress(
     /** 远端删除是由另一台设备正常推送的，只需提示用户点【同步】 */
     val remoteDeletedNormally: Boolean = false,
     /** 远端存在来源未知的文件（manifest 中无记录），需要用户选择同步或删除 */
-    val remoteAddedOutside: List<FileEntry> = emptyList()
+    val remoteAddedOutside: List<FileEntry> = emptyList(),
+    /**
+     * 本地与远端**都**相对 base 有过改动（并发修改）。
+     *
+     * 一旦出现，逐文件合并会产生「两台设备都没做过的混合档」，
+     * 因此必须中止并让用户整体选择以哪一边为准（复用「选择基准版本」弹窗）。
+     */
+    val hasConcurrentChanges: Boolean = false
 )
 
 /** 「来源未知的远端文件」的处理方式 */
@@ -165,6 +172,25 @@ class SyncController(
                     },
                     needsBaseRebuildChoice = true,
                     remoteWipedOut = diff3Way.remoteWipedOut
+                )
+            )
+            return@flow
+        }
+
+        // 4.15 本地与远端都有改动（并发修改）→ 不能逐文件合并，必须整体选边
+        //
+        // 例：设备1 删了 a 并推送、设备2 删了 b。
+        // 若按逐文件合并（a 跟远端删、b 跟本地删），结果是 c——
+        // 两台设备都没做过这个状态，属于「混合档」，会丢数据。
+        //
+        // 这里复用「选择基准版本」弹窗：以本地为准 / 以远端为准，整体覆盖。
+        if (diff3Way.hasConcurrentChanges) {
+            emit(
+                SyncProgress(
+                    statusText = "本地与远端都有改动，无法安全合并，请选择以哪边为准",
+                    needsBaseRebuildChoice = true,
+                    remoteWipedOut = false,
+                    hasConcurrentChanges = true
                 )
             )
             return@flow
@@ -403,6 +429,22 @@ class SyncController(
                     },
                     needsBaseRebuildChoice = true,
                     remoteWipedOut = diff3Way.remoteWipedOut
+                )
+            )
+            return@flow
+        }
+
+        // 4.15 本地与远端都有改动（并发修改）→ 不能逐文件合并，必须整体选边
+        //
+        // 与推送流程的判定保持完全一致（AGENTS.md 要求两处口径同步），
+        // 否则会出现「提示已同步，点另一个按钮却弹不同的窗」。
+        if (diff3Way.hasConcurrentChanges) {
+            emit(
+                SyncProgress(
+                    statusText = "本地与远端都有改动，无法安全合并，请选择以哪边为准",
+                    needsBaseRebuildChoice = true,
+                    remoteWipedOut = false,
+                    hasConcurrentChanges = true
                 )
             )
             return@flow
