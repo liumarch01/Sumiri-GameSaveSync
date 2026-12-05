@@ -6,6 +6,7 @@ import com.hierynomus.msdtyp.AccessMask
 import com.hierynomus.mssmb2.SMB2CreateDisposition
 import com.hierynomus.mssmb2.SMB2ShareAccess
 import com.hierynomus.smbj.SMBClient
+import com.hierynomus.smbj.SmbConfig
 import com.hierynomus.smbj.auth.AuthenticationContext
 import com.hierynomus.smbj.connection.Connection
 import com.hierynomus.smbj.session.Session
@@ -18,6 +19,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.InputStream
 import java.io.OutputStream
+import java.util.concurrent.TimeUnit
 
 /**
  * Windows 共享文件夹 (SMB 2/3) 客户端（带 D$ 与 Administrator 自动兜底）（兜底删了~）
@@ -58,15 +60,30 @@ class SmbStorageClient(private val gson: Gson = Gson()) : StorageClient {
          * 缓冲区只在单次拷贝期间存在，且小文件一次就读完。
          */
         private const val COPY_BUFFER_SIZE = 128 * 1024
+
+        /**
+         * SMB 读写超时（秒）。
+         *
+         * smbj 默认无超时，连接半死时请求会永久挂起，
+         * 进而让 @Synchronized 的操作队列全部卡住。设一个上限即可自动恢复。
+         * 取 15 秒：比正常传输单块耗时长得多，不会误伤大文件，又能及时解放卡死的调用。
+         */
+        private const val SMB_TIMEOUT_SECONDS = 15L
     }
 
     /**
-     * 测试 Windows 共享文件夹连接是否成功
+     * 测试 Windows 共享文件夹连接是否成功。
+     *
+     * 不只判断 `isConnected`（只反映本端 socket），而是真实列一次共享根目录：
+     * 这样「连接标记正常但服务端已断开」的情况也能被识别出来，
+     * 避免主页误报连接成功、后续操作却全部失败。
      */
     override suspend fun testConnection(server: RemoteServer, shareName: String): Result<Boolean> = withContext(Dispatchers.IO) {
         runCatching {
             executeOnShare(server, shareName) { share ->
-                share.isConnected
+                // 能列出共享根目录即视为真正可用
+                share.list("")
+                true
             }
         }.mapFailure { translateException(it) }
     }
@@ -442,14 +459,30 @@ class SmbStorageClient(private val gson: Gson = Gson()) : StorageClient {
 
         try {
             return block(share)
-        } catch (e: Throwable) {
+        } catch (first: Throwable) {
             // 业务逻辑自身抛的异常（例如「远端文件不存在」）说明连接是好的，
-            // 不应因此重建连接；只有传输层异常才需要丢弃缓存。
-            if (isTransportFailure(e)) {
-                Log.w("GameSS.Smb", "transport failure, resetting client: ${e.message}", e)
+            // 不应因此重建连接；只有传输层异常才需要丢弃缓存并重试。
+            if (!isTransportFailure(first)) throw first
+
+            Log.w("GameSS.Smb", "transport failure, rebuilding and retrying once: ${first.message}")
+            resetClient()
+
+            // 重试一次：此时连接是全新的。
+            // 之所以可以重试，是因为传输层失败通常发生在请求发出前后，
+            // 对读操作没有副作用；写操作若已部分写入，重试会覆盖成完整内容，
+            // 结果仍然是「文件内容完整」而不是损坏。
+            val retryShare = try {
+                obtainShare(rawServer, rawShareName)
+            } catch (e: Throwable) {
                 resetClient()
+                throw first
             }
-            throw e
+            try {
+                return block(retryShare)
+            } catch (second: Throwable) {
+                if (isTransportFailure(second)) resetClient()
+                throw second
+            }
         }
     }
 
@@ -487,9 +520,18 @@ class SmbStorageClient(private val gson: Gson = Gson()) : StorageClient {
     private fun obtainShare(server: RemoteServer, shareName: String): DiskShare {
         val key = "${server.baseUrl}|${shareName}"
         cachedShare?.let { cached ->
-            if (cachedKey == key) return cached
-            // 目标换成了另一台服务器 / 另一个共享：旧句柄作废
-            resetClient()
+            if (cachedKey == key) {
+                // 缓存命中也必须确认底层连接与共享仍然可用。
+                // 电脑休眠、网络切换、服务器空闲超时都会让长连接失效，
+                // 若直接把失效的 DiskShare 交出去，后续每次操作都会失败
+                // （表现为主页一直提示「连不上 SMB 服务器」）。
+                if (isShareUsable(cached)) return cached
+                Log.w("GameSS.Smb", "cached share is stale, rebuilding")
+                resetClient()
+            } else {
+                // 目标换成了另一台服务器 / 另一个共享：旧句柄作废
+                resetClient()
+            }
         }
         val client = obtainClient()
         val connection = client.connect(server.baseUrl)
@@ -500,10 +542,57 @@ class SmbStorageClient(private val gson: Gson = Gson()) : StorageClient {
         return share
     }
 
+    /**
+     * 检查缓存的 DiskShare 是否仍然可用。
+     *
+     * 分两层判断：
+     *  1. 本地状态：Share 与底层 Connection 是否仍标记为已连接
+     *  2. 实际探测：做一次极轻量的请求（查共享根目录是否存在），
+     *     能捕获「本端 socket 还开着、但对端已关闭」这种 isConnected 测不出来的情况
+     *     （电脑休眠、网线拔出、服务器空闲断开连接都属于这类）
+     *
+     * 任何一步抛异常都视为不可用，让调用方重建连接。
+     */
+    private fun isShareUsable(share: DiskShare): Boolean {
+        return runCatching {
+            // ① 本地状态：共享与底层连接是否仍标记为已连接
+            if (!share.isConnected) return false
+            if (!share.treeConnect.session.connection.isConnected) return false
+            // ② 真实往返一次，确认会话仍然有效。
+            //    isConnected 只反映本端 socket 状态，测不出「对端已断开但本端还不知道」
+            //    的情况（电脑休眠、拔网线、服务器空闲超时都会这样）。
+            share.folderExists("")
+            true
+        }.getOrDefault(false)
+    }
+
     /** 取得可用的 SMBClient（进程内单例，跨操作复用其中的连接与会话） */
     @Synchronized
     private fun obtainClient(): SMBClient {
-        return sharedClient ?: SMBClient().also { sharedClient = it }
+        return sharedClient ?: SMBClient(buildSmbConfig()).also { sharedClient = it }
+    }
+
+    /**
+     * 构造带超时的 SmbConfig。
+     *
+     * 只负责**超时**，不调整缓冲区、不改变加密策略。
+     *
+     * 为什么必须配：smbj 默认没有读写超时。应用被切到后台、电脑休眠、
+     * Wi-Fi 切换后，长连接会进入「半死」状态——socket 还在，但服务器不再响应。
+     * 此时请求会一直挂着不返回，而 [executeOnShare] 是 @Synchronized 的，
+     * 后续每一次调用都在排队等待，表现就是「一直提示连不上 SMB 服务器」，
+     * 直到切页面/重启应用把卡住的调用清掉。
+     *
+     * 配上超时后，卡住的请求会在 [SMB_TIMEOUT_SECONDS] 秒内失败，
+     * 进而触发 resetClient() 重建连接，自动恢复。
+     */
+    private fun buildSmbConfig(): SmbConfig {
+        return SmbConfig.builder()
+            .withSoTimeout(SMB_TIMEOUT_SECONDS, TimeUnit.SECONDS)      // socket 读等待上限
+            .withReadTimeout(SMB_TIMEOUT_SECONDS, TimeUnit.SECONDS)    // 单次 READ 请求上限
+            .withWriteTimeout(SMB_TIMEOUT_SECONDS, TimeUnit.SECONDS)   // 单次 WRITE 请求上限
+            .withTransactTimeout(SMB_TIMEOUT_SECONDS, TimeUnit.SECONDS) // 其他复合请求上限
+            .build()
     }
 
     /** 丢弃缓存的共享句柄与客户端，下次调用时重新建立 */
