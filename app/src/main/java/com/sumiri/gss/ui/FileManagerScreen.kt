@@ -884,6 +884,10 @@ private fun isHiddenFile(name: String): Boolean {
             upper.startsWith("%RECYCLE") ||
             upper.startsWith(recycleDollar) ||
             upper == "SYSTEM VOLUME INFORMATION" ||
+            // 本应用自己写的同步清单，不该出现在正常列表里，避免被误删。
+            // 需要查看/清理时，打开「显示隐藏文件」即可看到。
+            upper == "MANIFEST.JSON" ||
+            upper == "MANIFEST.JSON.TMP" ||
             isWindowsSystemFile(name)
 }
 
@@ -995,8 +999,16 @@ private fun FilePaneListView(
                                 // 一旦估算偏小就会超宽，Text 的 Ellipsis 会把结尾的扩展名再截一刀，
                                 // 显示成 "xxx…p..."。
                                 //
-                                // 这里用 rememberTextMeasurer 对候选字符串做真实测量，
-                                // 二分找出最长的、宽度放得下的「主干…扩展名」形式。
+                                // 名字最多显示两行：
+                                //  - 一行放得下 → 一行
+                                //  - 两行放得下 → 自动折成两行（行高随之变高）
+                                //  - 两行仍放不下 → 第二行末尾显示省略号
+                                //
+                                // 为什么不能全靠 Text 自带的多行 + Ellipsis：
+                                // Compose 的 Ellipsis 加在末尾，会把扩展名也吃掉
+                                // （显示成 "xxx…p..."）。这里用 rememberTextMeasurer
+                                // 按「两行可用宽度」真实测量，自己算出「主干…扩展名」，
+                                // 保证扩展名可见、且总高度不超过两行。
                                 BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
                                     val style = MaterialTheme.typography.bodyMedium
                                     val wide = maxWidth
@@ -1006,13 +1018,14 @@ private fun FilePaneListView(
                                             maxWidthDp = wide.value,
                                             style = style,
                                             measurer = measurer,
-                                            density = density
+                                            density = density,
+                                            maxLines = FILE_NAME_MAX_LINES
                                         )
                                     }
                                     Text(
                                         text = fitted,
                                         style = style,
-                                        maxLines = 1,
+                                        maxLines = FILE_NAME_MAX_LINES,
                                         overflow = TextOverflow.Clip
                                     )
                                 }
@@ -1199,7 +1212,15 @@ private fun CreateTaskDialog(
 }
 
 /**
- * 把文件名裁成「主干…扩展名」的形式，且保证**真实渲染宽度**不超过 [maxWidthDp]。
+ * 名字最多显示的行数。
+ *
+ * 1 行放不下时会自动折成 2 行（只影响这一行的高度，不是所有行都变高）；
+ * 2 行仍放不下时才省略。
+ */
+private const val FILE_NAME_MAX_LINES = 2
+
+/**
+ * 把文件名裁成「主干…扩展名」的形式，且保证**渲染宽度**不超过 [maxWidthDp] × [maxLines]。
  *
  * 为什么必须真实测量而不能按字符数估算：
  * 中文、英文、数字、标点的宽度差异很大——「图标背景.png」（8 字符）比
@@ -1220,9 +1241,12 @@ private fun fitFileName(
     maxWidthDp: Float,
     style: TextStyle,
     measurer: TextMeasurer,
-    density: Density
+    density: Density,
+    maxLines: Int = 1
 ): String {
     val maxWidthPx = with(density) { maxWidthDp.dp.toPx() }
+    // 允许 N 行时，实际可用宽度是 N 倍（按折行后的总容量算）
+    val totalWidthPx = maxWidthPx * maxLines
 
     fun widthOf(text: String): Int = measurer.measure(
         text = AnnotatedString(text),
@@ -1231,28 +1255,28 @@ private fun fitFileName(
         softWrap = false
     ).size.width
 
-    // 放得下就用原名，不做任何处理
-    if (widthOf(name) <= maxWidthPx) return name
+    // 放得下就用原名（折行由 Text 自己处理），不做任何处理
+    if (widthOf(name) <= totalWidthPx) return name
 
     // 找扩展名：最后一个点，且不能在开头或结尾
     val dot = name.lastIndexOf('.')
     if (dot <= 0 || dot == name.length - 1) {
-        // 目录等没有扩展名的，直接按宽度做尾部省略走 Text 的 Clip，
-        // 这里返回原名，由调用方的 overflow 处理
-        return name
+        // 目录等没有扩展名的：只做尾部省略，保留开头部分（主干…）。
+        // 按多行总容量算，才能在两行内放下更多字符。
+        return tailEllipsize(name, totalWidthPx, ::widthOf)
     }
 
     val ext = name.substring(dot + 1)
     val base = name.substring(0, dot)
     val suffix = "…" + ext
 
-    // 二分：找最大的 k，使 base.take(k) + suffix 放得下
+    // 二分：找最大的 k，使 base.take(k) + suffix 放得下（按总容量）
     var lo = 0
     var hi = base.length
     var best = 0
     while (lo <= hi) {
         val mid = (lo + hi) ushr 1
-        if (widthOf(base.take(mid) + suffix) <= maxWidthPx) {
+        if (widthOf(base.take(mid) + suffix) <= totalWidthPx) {
             best = mid
             lo = mid + 1
         } else {
@@ -1260,6 +1284,35 @@ private fun fitFileName(
         }
     }
     return if (best <= 0) suffix else base.take(best) + suffix
+}
+
+/**
+ * 尾部省略：把 [name] 截成「前缀…」的形式，保证渲染宽度不超过 [maxWidthPx]。
+ *
+ * 用于没有扩展名的名字（目录名等）。与 [fitFileName] 的「主干…扩展名」互补。
+ */
+private fun tailEllipsize(
+    name: String,
+    maxWidthPx: Float,
+    widthOf: (String) -> Int
+): String {
+    val ellipsis = "…"
+    // 连省略号都放不下时，直接给省略号（避免返回空串导致行高变化）
+    if (widthOf(ellipsis) > maxWidthPx) return ellipsis
+
+    var lo = 0
+    var hi = name.length
+    var best = 0
+    while (lo <= hi) {
+        val mid = (lo + hi) ushr 1
+        if (widthOf(name.take(mid) + ellipsis) <= maxWidthPx) {
+            best = mid
+            lo = mid + 1
+        } else {
+            hi = mid - 1
+        }
+    }
+    return if (best <= 0) ellipsis else name.take(best) + ellipsis
 }
 
 /**

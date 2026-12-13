@@ -142,6 +142,8 @@ fun HomeScreen(
     var rebuildIsWipedOut by remember { mutableStateOf(false) }
     // 触发基准选择的场景是否为「本地与远端都有改动（并发修改）」
     var rebuildIsConcurrent by remember { mutableStateOf(false) }
+    // 「两边都有改动」选择整体覆盖后的二次确认：true = 以本地为准，false = 以远端为准
+    var pendingConcurrentConfirm by remember { mutableStateOf<Boolean?>(null) }
     // 远端文件缺失：需要用户决定是删除本地还是重新上传
     var remoteDeletedTask by remember { mutableStateOf<SyncTask?>(null) }
     var remoteDeletedList by remember { mutableStateOf<List<FileEntry>>(emptyList()) }
@@ -1301,9 +1303,41 @@ fun HomeScreen(
         )
     }
 
-    // ==================== 基准选择弹窗（base 丢失 / 远端被清空） ====================
+    // ==================== 基准选择弹窗（base 丢失 / 远端被清空 / 并发修改） ====================
+    //
+    // 抽成 lambda：正常路径直接调用，并发修改场景要等二次确认后才调用。
+    val doRebuild: (Boolean) -> Unit = { preferLocal ->
+        val task = rebuildChoiceTask
+        if (task != null) {
+            coroutineScope.launch {
+                isOperating = true
+                operatingText = if (preferLocal) msgOpRebuildLocal else msgOpRebuildRemote
+                val localDir = File(task.localUri)
+                localDir.mkdirs()
+                val (taskServer, taskShare) = serverForTask(task)
+                syncController.forceRebuild(
+                    context = context,
+                    task = task,
+                    server = taskServer,
+                    shareName = taskShare,
+                    localDir = localDir,
+                    preferLocal = preferLocal
+                ).collect { progress ->
+                    logText = progress.error ?: progress.statusText
+                    progress.statusText.takeIf { it.isNotBlank() }?.let { operatingText = it }
+                }
+                rebuildChoiceTask = null
+                rebuildIsWipedOut = false
+                rebuildIsConcurrent = false
+                pendingConcurrentConfirm = null
+                refreshTrigger++
+                isOperating = false
+                operatingText = ""
+            }
+        }
+    }
+
     if (rebuildChoiceTask != null) {
-        val task = rebuildChoiceTask!!
         AlertDialog(
             onDismissRequest = {
                 // 操作进行中不允许关闭，避免打断正在执行的同步任务
@@ -1336,31 +1370,13 @@ fun HomeScreen(
             confirmButton = {
                 TextButton(
                     onClick = {
-                        coroutineScope.launch {
-                            isOperating = true
-                            operatingText = msgOpRebuildLocal
-                            val localDir = File(task.localUri)
-                            localDir.mkdirs()
-                            // 以本地为准：直接推送（远端整体被本地覆盖）
-                            val (taskServer, taskShare) = serverForTask(task)
-                            syncController.forceRebuild(
-                                context = context,
-                                task = task,
-                                server = taskServer,
-                                shareName = taskShare,
-                                localDir = localDir,
-                                preferLocal = true
-                            ).collect { progress ->
-                                logText = progress.error ?: progress.statusText
-                                progress.statusText.takeIf { it.isNotBlank() }?.let { operatingText = it }
-                            }
-                            rebuildChoiceTask = null
-                            rebuildIsWipedOut = false
-                            rebuildIsConcurrent = false
-                            refreshTrigger++
-                            isOperating = false
-                            operatingText = ""
+                        // 并发修改场景：整体覆盖风险高，先弹二次确认
+                        if (rebuildIsConcurrent) {
+                            pendingConcurrentConfirm = true
+                            return@TextButton
                         }
+                        // doRebuild 是函数类型，只能用位置参数
+                        doRebuild(true)
                     },
                     enabled = !isOperating
                 ) {
@@ -1379,31 +1395,12 @@ fun HomeScreen(
                     if (!rebuildIsWipedOut) {
                         TextButton(
                             onClick = {
-                                coroutineScope.launch {
-                                    isOperating = true
-                                    operatingText = msgOpRebuildRemote
-                                    val localDir = File(task.localUri)
-                                    localDir.mkdirs()
-                                    // 以远端为准：从远端整体下载（本地被覆盖）
-                                    val (taskServer, taskShare) = serverForTask(task)
-                                    syncController.forceRebuild(
-                                        context = context,
-                                        task = task,
-                                        server = taskServer,
-                                        shareName = taskShare,
-                                        localDir = localDir,
-                                        preferLocal = false
-                                    ).collect { progress ->
-                                        logText = progress.error ?: progress.statusText
-                                        progress.statusText.takeIf { it.isNotBlank() }?.let { operatingText = it }
-                                    }
-                                    rebuildChoiceTask = null
-                                    rebuildIsWipedOut = false
-                            rebuildIsConcurrent = false
-                                    refreshTrigger++
-                                    isOperating = false
-                                    operatingText = ""
+                                // 并发修改场景：整体覆盖风险高，先弹二次确认
+                                if (rebuildIsConcurrent) {
+                                    pendingConcurrentConfirm = false
+                                    return@TextButton
                                 }
+                                doRebuild(false)
                             },
                             enabled = !isOperating
                         ) {
@@ -1413,7 +1410,7 @@ fun HomeScreen(
                     TextButton(onClick = {
                         rebuildChoiceTask = null
                         rebuildIsWipedOut = false
-                            rebuildIsConcurrent = false
+                        rebuildIsConcurrent = false
                         logText = msgCommonCancel
                     }, enabled = !isOperating) {
                         Text(
@@ -1424,6 +1421,51 @@ fun HomeScreen(
                             }
                         )
                     }
+                }
+            }
+        )
+    }
+
+    // ==================== 整体覆盖二次确认 ====================
+    //
+    // 只在「本地与远端都有改动」（并发修改）时弹出：
+    // 这种覆盖会把一边的改动整体丢弃且不可撤销，必须再确认一次。
+    // 「远端被清空」等其它基准选择场景不走这里。
+    pendingConcurrentConfirm?.let { preferLocal ->
+        AlertDialog(
+            onDismissRequest = {
+                if (!isOperating) pendingConcurrentConfirm = null
+            },
+            title = { Text(stringResource(R.string.concurrent_confirm_title)) }, // 确认覆盖？
+            text = {
+                Text(
+                    if (preferLocal) {
+                        stringResource(R.string.concurrent_confirm_use_local) // 将以【本地】为准，远端存档会被本地内容整体覆盖…
+                    } else {
+                        stringResource(R.string.concurrent_confirm_use_remote) // 将以【远端】为准，本地存档会被远端内容整体覆盖…
+                    }
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        pendingConcurrentConfirm = null
+                        doRebuild(preferLocal)
+                    },
+                    enabled = !isOperating
+                ) {
+                    Text(
+                        text = stringResource(R.string.concurrent_confirm_ok), // 确定覆盖
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { pendingConcurrentConfirm = null },
+                    enabled = !isOperating
+                ) {
+                    Text(stringResource(R.string.common_cancel)) // 取消
                 }
             }
         )
