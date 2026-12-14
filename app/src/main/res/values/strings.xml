@@ -131,7 +131,13 @@
     <string name="remote_added_dialog_message">以下文件在远端存在，但不是通过本应用添加的（可能是在电脑上手动拷入）？请选择如何处理：</string>
     <string name="remote_added_sync">同步到本地</string>
     <string name="remote_added_delete">删除远端文件</string>
+    <!-- 远端文件被外部修改（大小与远端清单记录不一致）弹窗 -->
+    <string name="remote_modified_dialog_title">远端文件被外部修改</string>
+    <string name="remote_modified_dialog_message">以下文件在远端的大小与同步清单记录不一致（可能是在电脑上手动改过），无法判断哪边更新，请选择如何处理：</string>
+    <string name="remote_modified_use_remote">使用远端版本</string>
+    <string name="remote_modified_use_local">使用本地版本</string>
     <string name="tip_remote_added_outside">远端有 %1$d 个非同步添加的文件，建议执行【同步】</string>
+    <string name="tip_remote_modified_outside">远端有 %1$d 个文件被外部修改（大小与清单记录不一致），请同步后确认</string>
     <!-- 远端清单（manifest.json）状态 -->
     <string name="tip_remote_manifest_lost">远端清单丢失，已通过实际文件重建基准</string>
     <string name="tip_remote_manifest_rebuilt">已自动补回远端清单，存档内容一致</string>

@@ -44,6 +44,11 @@ data class SyncProgress(
     /** 远端存在来源未知的文件（manifest 中无记录），需要用户选择同步或删除 */
     val remoteAddedOutside: List<FileEntry> = emptyList(),
     /**
+     * 远端磁盘文件的大小与远端 manifest 记录不一致（被绕过 App 改过）。
+     * 出现时必须让用户知情并决定方向，不能当普通同步处理。
+     */
+    val remoteModifiedOutside: List<FileEntry> = emptyList(),
+    /**
      * 本地与远端**都**相对 base 有过改动（并发修改）。
      *
      * 一旦出现，逐文件合并会产生「两台设备都没做过的混合档」，
@@ -97,7 +102,17 @@ data class RemoteManifestState(    /** 由远端真实文件推导出的清单�
      * 说明这些文件是绕过本 App 添加的（例如直接在电脑上拷进去的），
      * 来源不受本 App 控制，同步/推送前应当让用户知情。
      */
-    val remotelyAddedOutsideApp: List<String> = emptyList()
+    val remotelyAddedOutsideApp: List<String> = emptyList(),
+    /**
+     * 远端磁盘上的文件大小、与远端 manifest.json 记录的大小不一致的文件路径。
+     *
+     * 正常流程下 App 上传/同步完成后会重写清单，两者应当一致；
+     * 一旦对不上，说明文件被绕过 App 直接改过（例如在电脑上手动编辑）。
+     *
+     * 这类改动无法与「另一台设备正常推送」区分开，因此**不能直接当普通同步处理**，
+     * 必须让用户知情并确认方向。
+     */
+    val remotelyModifiedOutsideApp: List<String> = emptyList()
 )
 
 /**
@@ -158,7 +173,8 @@ class SyncController(
             remoteManifest,
             remotelyDeletedOutsideApp = remoteState.remotelyDeletedOutsideApp.toSet(),
             remoteManifestMissing = !remoteState.hasStoredManifest,
-            remotelyAddedOutsideApp = remoteState.remotelyAddedOutsideApp.toSet()
+            remotelyAddedOutsideApp = remoteState.remotelyAddedOutsideApp.toSet(),
+            remotelyModifiedOutsideApp = remoteState.remotelyModifiedOutsideApp.toSet()
         )
 
         // 4.1 base 丢失或远端被清空 → 需要用户确认，不自动执行
@@ -243,6 +259,20 @@ class SyncController(
                 SyncProgress(
                     statusText = "远端有 ${diff3Way.remoteAddedOutsideApp.size} 个来源未知的文件，请选择如何处理",
                     remoteAddedOutside = diff3Way.remoteAddedOutsideApp
+                )
+            )
+            return@flow
+        }
+
+        // 4.5 远端文件被绕过 App 改过（磁盘大小与远端 manifest 记录不一致）
+        //
+        // 正常流程下 App 写完会重写 manifest，两者必然一致；
+        // 对不上说明有人在电脑上直接改了文件。这类改动必须让用户确认。
+        if (diff3Way.remoteModifiedOutsideApp.isNotEmpty()) {
+            emit(
+                SyncProgress(
+                    statusText = "远端有 ${diff3Way.remoteModifiedOutsideApp.size} 个文件被外部修改，请选择如何处理",
+                    remoteModifiedOutside = diff3Way.remoteModifiedOutsideApp
                 )
             )
             return@flow
@@ -415,7 +445,8 @@ class SyncController(
             remoteManifest,
             remotelyDeletedOutsideApp = remoteState.remotelyDeletedOutsideApp.toSet(),
             remoteManifestMissing = !remoteState.hasStoredManifest,
-            remotelyAddedOutsideApp = remoteState.remotelyAddedOutsideApp.toSet()
+            remotelyAddedOutsideApp = remoteState.remotelyAddedOutsideApp.toSet(),
+            remotelyModifiedOutsideApp = remoteState.remotelyModifiedOutsideApp.toSet()
         )
 
         // 4.1 base 丢失或远端被清空 → 需要用户确认
@@ -488,6 +519,18 @@ class SyncController(
                 SyncProgress(
                     statusText = "远端有 ${diff3Way.remoteAddedOutsideApp.size} 个来源未知的文件，请选择如何处理",
                     remoteAddedOutside = diff3Way.remoteAddedOutsideApp
+                )
+            )
+            return@flow
+        }
+
+        // 4.45 远端文件被绕过 App 改过（磁盘大小与远端 manifest 记录不一致）
+        // 与推送流程的拦截保持同一口径（AGENTS.md 要求两处一致）。
+        if (diff3Way.remoteModifiedOutsideApp.isNotEmpty()) {
+            emit(
+                SyncProgress(
+                    statusText = "远端有 ${diff3Way.remoteModifiedOutsideApp.size} 个文件被外部修改，请选择如何处理",
+                    remoteModifiedOutside = diff3Way.remoteModifiedOutsideApp
                 )
             )
             return@flow
@@ -952,13 +995,19 @@ class SyncController(
                 }
             }
 
-            // 3. 写 base
+            // 3. 写清单与 base
             // 本地文件刚下载完成，本轮已拿到远端清单，base 直接用远端时间
             val finalManifest = LocalFileEngine.generateManifest(task.id, localDir)
             saveBaseManifestAligned(
                 context, task.id, task.protocol, finalManifest,
                 remoteManifest.files.associate { it.relativePath to it.lastModified }
             )
+            // 远端清单也要回写：若远端文件曾被外部修改（大小与清单记录不一致），
+            // 这里就是修复不一致状态的时机——否则下次扫描仍会判成「外部修改」，
+            // 同步完却依然提示未同步。
+            runCatching {
+                clientFor(server).writeManifest(server, shareName, task.remotePath, remoteManifest)
+            }
             emit(SyncProgress(statusText = "已以远端为准重建完成", isCompleted = true))
         }
     }.flowOn(Dispatchers.IO)
@@ -1029,6 +1078,8 @@ class SyncController(
         var downloadedForMd5 = 0
         // 相对路径 → 已下载好的缓存文件（供后续同步复用）
         val cachedFiles = mutableMapOf<String, File>()
+        // 远端磁盘文件与远端 manifest.json 记录大小不一致的路径（绕过 App 改过）
+        val modifiedOutsideApp = mutableListOf<String>()
         for ((relativePath, item) in realFiles) {
             // 先按相对路径精确匹配；对不上时再按「文件名 + 大小」兜底匹配。
             // 兜底的原因：WebDAV 服务器返回的 href 与本地/清单里的相对路径
@@ -1037,6 +1088,12 @@ class SyncController(
             // 因为兜底键里包含 size，大小不同仍然不会命中，所以不会漏掉真实变更。
             val stored = storedMap[relativePath]
                 ?: storedByNameSize["${relativePath.substringAfterLast('/')}|${item.size}"]
+            // 只在「按路径精确匹配到清单记录」时，才判断大小是否被改过。
+            // 兜底匹配（文件名+大小）不会命中大小不同的条目，不能用来下这个结论。
+            val exactStored = storedMap[relativePath]
+            if (exactStored != null && exactStored.size != item.size) {
+                modifiedOutsideApp.add(relativePath)
+            }
             // ③ 唯一不下载的分支：json 有记录、MD5 有效、且大小完全一致
             val trustJson = stored != null &&
                 stored.size == item.size &&
@@ -1108,7 +1165,9 @@ class SyncController(
                 realFiles.keys.filter { it !in storedMap.keys }
             } else {
                 emptyList() // manifest 本身不存在时不做此判断（全部视为未知来源）
-            }
+            },
+            // 远端磁盘上的文件大小与 manifest 记录的大小对不上 —— 被绕过 App 改过
+            remotelyModifiedOutsideApp = modifiedOutsideApp
         )
     }
 

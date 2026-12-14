@@ -150,6 +150,9 @@ fun HomeScreen(
     // 远端存在来源未知的文件：需要用户决定是同步到本地还是删除远端
     var remoteAddedTask by remember { mutableStateOf<SyncTask?>(null) }
     var remoteAddedList by remember { mutableStateOf<List<FileEntry>>(emptyList()) }
+    // 远端文件被绕过 App 改过（大小与 manifest 记录不一致）：需要用户决定方向
+    var remoteModifiedTask by remember { mutableStateOf<SyncTask?>(null) }
+    var remoteModifiedList by remember { mutableStateOf<List<FileEntry>>(emptyList()) }
 
     // 弹窗回调（onDismissRequest / onClick 不是 @Composable 上下文）需要的字符串，
     // 必须在组合阶段提前解析好，不能在 lambda 里调用 stringResource。
@@ -196,6 +199,7 @@ fun HomeScreen(
     val msgRebuildNeeded = stringResource(R.string.tip_rebuild_needed)           // 缺少同步基准，需先选择以哪边为准
     val msgRemoteDeletedFmt = stringResource(R.string.tip_remote_deleted)        // 远端已删除 %1$d 个文件，建议执行【同步】
     val msgRemoteAddedOutsideFmt = stringResource(R.string.tip_remote_added_outside) // 远端有 %1$d 个非同步添加的文件，建议执行【同步】
+    val msgRemoteModifiedOutsideFmt = stringResource(R.string.tip_remote_modified_outside) // 远端有 %1$d 个文件被外部修改，请同步后确认
     val msgRemoteManifestLost = stringResource(R.string.tip_remote_manifest_lost)    // 远端清单丢失，已通过实际文件重建
     val msgRemoteManifestRebuilt = stringResource(R.string.tip_remote_manifest_rebuilt) // 已自动补回远端清单，存档内容一致
 
@@ -251,6 +255,7 @@ fun HomeScreen(
             var totalConflicts = 0
             var totalRemoteDeleted = 0
             var totalRemoteAddedOutside = 0
+            var totalRemoteModifiedOutside = 0
             var needsRebuild = false
             var remoteManifestLost = false
             var remoteManifestRebuilt = false
@@ -284,6 +289,7 @@ fun HomeScreen(
                 totalConflicts += inspection.conflicts
                 totalRemoteDeleted += inspection.remoteDeleted
                 totalRemoteAddedOutside += inspection.remoteAddedOutside
+                totalRemoteModifiedOutside += inspection.remoteModifiedOutside
                 if (inspection.needsBaseRebuildChoice) needsRebuild = true
                 // 远端 manifest 丢失（但远端仍有文件）→ 需要告知用户基准已重建
                 if (inspection.remoteManifestLost) remoteManifestLost = true
@@ -303,6 +309,8 @@ fun HomeScreen(
                 totalRemoteDeleted > 0 && !hasLocalChanges -> msgRemoteDeletedFmt.format(totalRemoteDeleted)
                 // 远端有绕过 App 加入的文件：提醒用户注意来源
                 totalRemoteAddedOutside > 0 && !hasLocalChanges -> msgRemoteAddedOutsideFmt.format(totalRemoteAddedOutside)
+                // 远端文件被外部修改（大小与清单记录不一致）：提醒用户注意
+                totalRemoteModifiedOutside > 0 && !hasLocalChanges -> msgRemoteModifiedOutsideFmt.format(totalRemoteModifiedOutside)
                 // 远端 manifest 丢失但内容一致：告知基准已重建
                 remoteManifestLost && !hasRemoteChanges && !hasLocalChanges -> msgRemoteManifestLost
                 hasRemoteChanges && hasLocalChanges -> msgBothChanged
@@ -315,7 +323,8 @@ fun HomeScreen(
             autoCheckState = when {
                 totalConflicts > 0 || needsRebuild -> AutoCheckState.ERROR
                 hasRemoteChanges || hasLocalChanges || totalRemoteDeleted > 0 ||
-                    totalRemoteAddedOutside > 0 || remoteManifestLost -> AutoCheckState.INFO
+                    totalRemoteAddedOutside > 0 || totalRemoteModifiedOutside > 0 ||
+                    remoteManifestLost -> AutoCheckState.INFO
                 else -> AutoCheckState.SYNCED
             }
         }
@@ -487,12 +496,17 @@ fun HomeScreen(
                             remoteAddedTask = taskItem
                             remoteAddedList = progress.remoteAddedOutside
                         }
+                        // 远端文件被绕过 App 改过（大小与清单记录不一致）：弹窗让用户确认
+                        if (progress.remoteModifiedOutside.isNotEmpty()) {
+                            remoteModifiedTask = taskItem
+                            remoteModifiedList = progress.remoteModifiedOutside
+                        }
                         logText = progress.error?.let {
                             msgPushFailedFmt.format(taskItem.id, it) // 任务 %1$s 推送失败: %2$s
                         } ?: progress.statusText
                     }
                     // 出现需要用户决策的情况时，停止后续任务
-                    if (pendingConflicts.isNotEmpty() || rebuildChoiceTask != null || remoteDeletedTask != null || remoteAddedTask != null) break
+                    if (pendingConflicts.isNotEmpty() || rebuildChoiceTask != null || remoteDeletedTask != null || remoteAddedTask != null || remoteModifiedTask != null) break
                 }
                 refreshTrigger++
                 isOperating = false
@@ -529,11 +543,16 @@ fun HomeScreen(
                             remoteAddedTask = taskItem
                             remoteAddedList = progress.remoteAddedOutside
                         }
+                        // 远端文件被绕过 App 改过（大小与清单记录不一致）：弹窗让用户确认
+                        if (progress.remoteModifiedOutside.isNotEmpty()) {
+                            remoteModifiedTask = taskItem
+                            remoteModifiedList = progress.remoteModifiedOutside
+                        }
                         logText = progress.error?.let {
                             msgPullFailedFmt.format(taskItem.id, it) // 任务 %1$s 同步失败: %2$s
                         } ?: progress.statusText
                     }
-                    if (pendingConflicts.isNotEmpty() || rebuildChoiceTask != null || remoteDeletedTask != null || remoteAddedTask != null) break
+                    if (pendingConflicts.isNotEmpty() || rebuildChoiceTask != null || remoteDeletedTask != null || remoteAddedTask != null || remoteModifiedTask != null) break
                 }
                 refreshTrigger++
                 isOperating = false
@@ -1303,38 +1322,125 @@ fun HomeScreen(
         )
     }
 
+    // ==================== 远端文件被外部修改弹窗 ====================
+    //
+    // 触发条件：远端磁盘文件的大小与远端 manifest 记录的不一致。
+    // 正常同步不会产生这种不一致（App 写完会重写清单），
+    // 所以這是「有人绕过 App 改了远端文件」的直接证据。
+    //
+    // 两个选项都直接复用「以哪边为准的整侧覆盖」（forceRebuild），
+    // 与「选择基准版本」弹窗动作一致，避免再写一套合并逻辑。
+    val runForceRebuild: (SyncTask, Boolean) -> Unit = { task, preferLocal ->
+        coroutineScope.launch {
+            isOperating = true
+            operatingText = if (preferLocal) msgOpRebuildLocal else msgOpRebuildRemote
+            val localDir = File(task.localUri)
+            localDir.mkdirs()
+            val (taskServer, taskShare) = serverForTask(task)
+            syncController.forceRebuild(
+                context = context,
+                task = task,
+                server = taskServer,
+                shareName = taskShare,
+                localDir = localDir,
+                preferLocal = preferLocal
+            ).collect { progress ->
+                logText = progress.error ?: progress.statusText
+                progress.statusText.takeIf { it.isNotBlank() }?.let { operatingText = it }
+            }
+            rebuildChoiceTask = null
+            rebuildIsWipedOut = false
+            rebuildIsConcurrent = false
+            pendingConcurrentConfirm = null
+            refreshTrigger++
+            isOperating = false
+            operatingText = ""
+        }
+    }
+
+    if (remoteModifiedTask != null && remoteModifiedList.isNotEmpty()) {
+        val task = remoteModifiedTask!!
+        AlertDialog(
+            onDismissRequest = {
+                if (!isOperating) {
+                    remoteModifiedTask = null
+                    remoteModifiedList = emptyList()
+                    logText = msgCommonCancel
+                }
+            },
+            title = { Text(stringResource(R.string.remote_modified_dialog_title)) }, // 远端文件被外部修改
+            text = {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Text(
+                        text = stringResource(R.string.remote_modified_dialog_message), // 以下文件在远端的大小与同步清单记录不一致…
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        shape = MaterialTheme.shapes.small,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(10.dp)) {
+                            remoteModifiedList.take(8).forEach { entry ->
+                                Text(
+                                    text = entry.relativePath,
+                                    style = MaterialTheme.typography.labelSmall
+                                )
+                            }
+                            if (remoteModifiedList.size > 8) {
+                                Text(
+                                    text = "... 共 ${remoteModifiedList.size} 个文件",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                    OperatingProgress(visible = isOperating, text = operatingText)
+                }
+            },
+            confirmButton = {
+                Row {
+                    // 使用远端版本：以远端为准，整体覆盖本地
+                    TextButton(
+                        onClick = {
+                            remoteModifiedTask = null
+                            remoteModifiedList = emptyList()
+                            runForceRebuild(task, false)
+                        },
+                        enabled = !isOperating
+                    ) {
+                        Text(stringResource(R.string.remote_modified_use_remote)) // 使用远端版本
+                    }
+                    // 使用本地版本：以本地为准，整体覆盖远端
+                    TextButton(
+                        onClick = {
+                            remoteModifiedTask = null
+                            remoteModifiedList = emptyList()
+                            runForceRebuild(task, true)
+                        },
+                        enabled = !isOperating
+                    ) {
+                        Text(stringResource(R.string.remote_modified_use_local)) // 使用本地版本
+                    }
+                    TextButton(onClick = {
+                        remoteModifiedTask = null
+                        remoteModifiedList = emptyList()
+                        logText = msgCommonCancel
+                    }, enabled = !isOperating) {
+                        Text(stringResource(R.string.common_cancel)) // 取消
+                    }
+                }
+            }
+        )
+    }
+
     // ==================== 基准选择弹窗（base 丢失 / 远端被清空 / 并发修改） ====================
     //
-    // 抽成 lambda：正常路径直接调用，并发修改场景要等二次确认后才调用。
+    // 复用上面的 runForceRebuild，不再重复一份 forceRebuild 调用。
     val doRebuild: (Boolean) -> Unit = { preferLocal ->
-        val task = rebuildChoiceTask
-        if (task != null) {
-            coroutineScope.launch {
-                isOperating = true
-                operatingText = if (preferLocal) msgOpRebuildLocal else msgOpRebuildRemote
-                val localDir = File(task.localUri)
-                localDir.mkdirs()
-                val (taskServer, taskShare) = serverForTask(task)
-                syncController.forceRebuild(
-                    context = context,
-                    task = task,
-                    server = taskServer,
-                    shareName = taskShare,
-                    localDir = localDir,
-                    preferLocal = preferLocal
-                ).collect { progress ->
-                    logText = progress.error ?: progress.statusText
-                    progress.statusText.takeIf { it.isNotBlank() }?.let { operatingText = it }
-                }
-                rebuildChoiceTask = null
-                rebuildIsWipedOut = false
-                rebuildIsConcurrent = false
-                pendingConcurrentConfirm = null
-                refreshTrigger++
-                isOperating = false
-                operatingText = ""
-            }
-        }
+        rebuildChoiceTask?.let { task -> runForceRebuild(task, preferLocal) }
     }
 
     if (rebuildChoiceTask != null) {

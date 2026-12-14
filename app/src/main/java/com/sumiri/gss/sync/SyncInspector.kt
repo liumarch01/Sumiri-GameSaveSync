@@ -35,6 +35,8 @@ data class TaskInspection(
     val remoteDeleted: Int,
     /** 远端存在来源未知的文件：应用内会弹窗 */
     val remoteAddedOutside: Int,
+    /** 远端文件被绕过 App 改过（磁盘大小与 manifest 记录不一致）：应用内会弹窗 */
+    val remoteModifiedOutside: Int = 0,
     /** 远端 manifest 丢失但内容一致，检测阶段可静默补回 */
     val remoteManifestRebuilt: Boolean,
     /** 远端 manifest 丢失（已重建或需重建） */
@@ -53,6 +55,7 @@ data class TaskInspection(
             needsBaseRebuildChoice ||
             remoteDeleted > 0 ||
             remoteAddedOutside > 0 ||
+            remoteModifiedOutside > 0 ||
             hasConcurrentChanges
 
     /** 本地需要推送 */
@@ -115,7 +118,8 @@ object SyncInspector {
             remoteManifest,
             remotelyDeletedOutsideApp = remoteState.remotelyDeletedOutsideApp.toSet(),
             remoteManifestMissing = !remoteState.hasStoredManifest,
-            remotelyAddedOutsideApp = remoteState.remotelyAddedOutsideApp.toSet()
+            remotelyAddedOutsideApp = remoteState.remotelyAddedOutsideApp.toSet(),
+            remotelyModifiedOutsideApp = remoteState.remotelyModifiedOutsideApp.toSet()
         )
 
         // 远端 manifest.json 缺失、且内容已校验一致（无冲突、双方都无待处理变动）
@@ -161,6 +165,7 @@ object SyncInspector {
             needsBaseRebuildChoice = diff3Way.needsBaseRebuildChoice,
             remoteDeleted = diff3Way.remoteDeletedButLocalExists.size,
             remoteAddedOutside = diff3Way.remoteAddedOutsideApp.size,
+            remoteModifiedOutside = diff3Way.remoteModifiedOutsideApp.size,
             remoteManifestRebuilt = false,
             remoteManifestLost = diff3Way.remoteManifestMissing,
             hasConcurrentChanges = diff3Way.hasConcurrentChanges

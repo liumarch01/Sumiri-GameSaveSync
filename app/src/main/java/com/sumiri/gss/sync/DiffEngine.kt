@@ -66,6 +66,13 @@ data class Diff3WayResult(
      */
     val remoteManifestMissing: Boolean = false,
     /**
+     * 远端磁盘文件与远端 manifest 记录**大小不一致**的文件（被绕过 App 改过）。
+     *
+     * 正常流程下 App 写完会重写清单，两者必然一致；
+     * 对不上说明有人直接在电脑上改了文件。这类改动必须让用户知情并决定方向。
+     */
+    val remoteModifiedOutsideApp: List<FileEntry> = emptyList(),
+    /**
      * 本地与远端都相对 base 发生过改动（并发修改）。
      *
      * 只要为 true，就**不能**把两边改动逐文件合并：
@@ -99,6 +106,8 @@ object DiffEngine {
      * @param remoteManifestMissing 远端 manifest.json 是否不存在。
      *        与远端为空、本地有文件组合时，说明远端可能被整体清空，需要用户确认。
      * @param remotelyAddedOutsideApp 远端磁盘上有、但 manifest 里没有记录的文件路径（绕过 App 添加的）。
+     * @param remotelyModifiedOutsideApp 远端磁盘上的文件大小与 manifest 记录的大小不一致的路径
+     *        （被绕过 App 改过）。出现时不能当普通同步处理，必须让用户确认。
      */
     fun compare3Way(
         base: Manifest?,
@@ -106,7 +115,8 @@ object DiffEngine {
         remote: Manifest?,
         remotelyDeletedOutsideApp: Set<String> = emptySet(),
         remoteManifestMissing: Boolean = false,
-        remotelyAddedOutsideApp: Set<String> = emptySet()
+        remotelyAddedOutsideApp: Set<String> = emptySet(),
+        remotelyModifiedOutsideApp: Set<String> = emptySet()
     ): Diff3WayResult {
         val baseMap = base?.files?.associateBy { it.relativePath } ?: emptyMap()
         val localMap = local?.files?.associateBy { it.relativePath } ?: emptyMap()
@@ -126,6 +136,8 @@ object DiffEngine {
         val remoteDeletedNormally = mutableListOf<FileEntry>()
         // 远端磁盘上有、但 manifest 里没有记录的文件（绕过 App 添加的）
         val remoteAddedOutsideList = mutableListOf<FileEntry>()
+        // 远端磁盘大小与 manifest 记录对不上的文件（绕过 App 改过的）
+        val remoteModifiedOutsideList = mutableListOf<FileEntry>()
 
         // 远端被整体清空的判定：
         // 远端既没有 manifest.json，也没有任何真实文件，但本地有文件
@@ -236,6 +248,12 @@ object DiffEngine {
             val baseFile = baseMap[relativePath]
             val localFile = localMap[relativePath]
 
+            // 外部修改：远端磁盘大小和远端 manifest 记录不一致。
+            // 与本地状态无关，任何人绕过 App 改了远端文件都会命中。
+            if (relativePath in remotelyModifiedOutsideApp) {
+                remoteModifiedOutsideList.add(remoteFile)
+            }
+
             if (localFile == null) {
                 // 本地没有该文件，需要区分两种情况：
                 // a) base 里也没有 → 这是远端单方面新增的文件，本地从未有过 → 必须下载
@@ -331,6 +349,7 @@ object DiffEngine {
             remoteDeletedNormally = remoteDeletedNormally.distinctBy { it.relativePath },
             remoteAddedOutsideApp = remoteAddedOutsideList.distinctBy { it.relativePath },
             remoteManifestMissing = remoteManifestMissing,
+            remoteModifiedOutsideApp = remoteModifiedOutsideList.distinctBy { it.relativePath },
             hasConcurrentChanges = hasConcurrentChanges
         )
     }
