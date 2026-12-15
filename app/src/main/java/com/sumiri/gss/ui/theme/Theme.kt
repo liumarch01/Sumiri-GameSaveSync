@@ -33,19 +33,27 @@ private val LightColorScheme = lightColorScheme(
     onPrimary = Color.White, // 主色上的文字/图标色（浅色下主色偏深，用白字）
     secondary = PurpleGrey40, // 次色：次要强调元素
     tertiary = Pink40, // 第三色：点缀色
-    background = Color(0xFFF6F6F6), // 页面背景：最底层画布（设置页列表行也用它）
+    background = Color(0xFFF3F3F3), // 页面背景：最底层画布（设置页列表行也用它）
     onBackground = Color(0xFF1C1B1F), // 背景上的主要文字色：正文、任务名称、对话框说明
-    surface = Color(0xFFEAEAEC), // 表面色：卡片底色；顶栏/Tab栏未指定时也回退到它
+    surface = Color(0xFFEAE9E9), // 表面色：卡片底色；顶栏/Tab栏未指定时也回退到它
     onSurface = Color(0xFF1C1B1F), // 表面上的主要文字色：卡片内任务名、对话框标题
-    surfaceVariant = Color(0xFFF0F0F0), // 旧版表面变体：部分 Material 组件回退使用
+    surfaceVariant = Color(0xFFE4E4E8), // 旧版表面变体：部分 Material 组件回退使用
     onSurfaceVariant = Color(0xFF49454F), // 次要文字：本地/远端目录行、副标题、占位提示
-    surfaceContainer = Color(0xFFEAEAEC), // 低层级容器：顶部标题栏、底部 Tab 栏、列表项背景
+    surfaceContainer = Color(0xFFE6E6E8), // 低层级容器：顶部标题栏、底部 Tab 栏、列表项背景
     surfaceContainerHigh = Color(0xFFECECEC), // 高层级容器：对话框、下拉菜单
     surfaceBright = Color(0xFFFFFFFF), // 亮调表面：文件管理页中「激活」那一侧的面板
     surfaceDim = Color(0xFFF8F8F8), // 暗调表面：文件管理页中「未激活」那一侧的面板
     surfaceContainerLowest = Color(0xFFE0E0E4), // 最低层容器：任务管理弹窗里的任务卡片（比对话框底 #ECECEC 略深）
     surfaceTint = Color.Transparent // 表面着色：保持透明，填色会让所有容器整体偏色
 )
+
+/**
+ * 当前是否深色主题（跟随 [GameSSTheme] 的 darkTheme 参数，而不是系统设置）。
+ *
+ * 应用内有「强制浅色 / 强制深色」选项，用 isSystemInDarkTheme() 会判断错，
+ * 所以通过 CompositionLocal 传递实际生效的模式。
+ */
+val LocalIsDarkTheme = androidx.compose.runtime.staticCompositionLocalOf { false }
 
 @Composable
 fun GameSSTheme(
@@ -54,9 +62,13 @@ fun GameSSTheme(
 ) {
     val colorScheme = if (darkTheme) DarkColorScheme else LightColorScheme
 
-    MaterialTheme(
-        colorScheme = colorScheme,
-        typography = Typography,
-        content = content
-    )
+    androidx.compose.runtime.CompositionLocalProvider(
+        LocalIsDarkTheme provides darkTheme
+    ) {
+        MaterialTheme(
+            colorScheme = colorScheme,
+            typography = Typography,
+            content = content
+        )
+    }
 }

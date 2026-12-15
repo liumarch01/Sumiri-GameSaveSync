@@ -160,23 +160,35 @@ fun MainScreen(
                 NavigationBar(
                     containerColor = MaterialTheme.colorScheme.surfaceContainer
                 ) {
+                    // 选中指示器背景：用已有的次色（secondary），与主题配色一致
+                    val navItemColors = NavigationBarItemDefaults.colors(
+                        indicatorColor = MaterialTheme.colorScheme.secondary,
+                        // 选中文字跟图标同色（onSurface），否则会和指示器底色撞色看不清
+                        selectedIconColor = MaterialTheme.colorScheme.onSurface,
+                        selectedTextColor = MaterialTheme.colorScheme.onSurface,
+                        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                     NavigationBarItem(
                         selected = selectedTab == 0,
                         onClick = { selectedTab = 0 },
                         icon = { Icon(Icons.Default.Home, contentDescription = null) },
-                        label = { Text(stringResource(R.string.tab_home)) }
+                        label = { Text(stringResource(R.string.tab_home)) },
+                        colors = navItemColors
                     )
                     NavigationBarItem(
                         selected = selectedTab == 1,
                         onClick = { selectedTab = 1 },
                         icon = { Icon(Icons.Default.Folder, contentDescription = null) },
-                        label = { Text(stringResource(R.string.tab_file_manager)) }
+                        label = { Text(stringResource(R.string.tab_file_manager)) },
+                        colors = navItemColors
                     )
                     NavigationBarItem(
                         selected = selectedTab == 2,
                         onClick = { selectedTab = 2 },
                         icon = { Icon(Icons.Default.Settings, contentDescription = null) },
-                        label = { Text(stringResource(R.string.tab_settings)) }
+                        label = { Text(stringResource(R.string.tab_settings)) },
+                        colors = navItemColors
                     )
                 }
             },
@@ -318,9 +330,10 @@ fun MainScreen(
                 )
             }
         }
-    }
 
-    if (showResetDialog) {
+        // 重置配置弹窗：必须放在 GameSSTheme 的作用域内，
+        // 否则拿不到主题配色，会回退成 Material 默认的紫色。
+        if (showResetDialog) {
         AlertDialog(
             onDismissRequest = { showResetDialog = false },
             title = { Text(stringResource(R.string.main_dialog_reset_config_title)) }, // 重置配置
@@ -349,6 +362,7 @@ fun MainScreen(
                 }
             }
         )
+    }
     }
 }
 

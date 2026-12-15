@@ -142,7 +142,7 @@ fun SettingsScreen(
             Text(
                 text = stringResource(R.string.settings_switch_protocol_hint), // (点击切换协议)
                 style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.outline
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
 
@@ -409,7 +409,14 @@ fun SettingsScreen(
             trailingContent = {
                 Switch(
                     checked = showHiddenFiles,
-                    onCheckedChange = onShowHiddenFilesChanged
+                    onCheckedChange = onShowHiddenFilesChanged,
+                    // 未开启态默认取 surfaceContainerHighest / outline（均未定义→Material 默认紫），
+                    // 显式指定为已有颜色，跟随主题配色。
+                    colors = SwitchDefaults.colors(
+                        uncheckedTrackColor = MaterialTheme.colorScheme.surfaceVariant,
+                        uncheckedThumbColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        uncheckedBorderColor = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 )
             },
             colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.background)
@@ -421,7 +428,12 @@ fun SettingsScreen(
             trailingContent = {
                 Switch(
                     checked = useExplicitActionButtons,
-                    onCheckedChange = onUseExplicitActionButtonsChanged
+                    onCheckedChange = onUseExplicitActionButtonsChanged,
+                    colors = SwitchDefaults.colors(
+                        uncheckedTrackColor = MaterialTheme.colorScheme.surfaceVariant,
+                        uncheckedThumbColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        uncheckedBorderColor = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 )
             },
             colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.background)

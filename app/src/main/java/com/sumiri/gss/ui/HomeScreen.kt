@@ -18,6 +18,7 @@ import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material3.*
+import androidx.compose.ui.graphics.Color
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -37,6 +38,8 @@ import com.sumiri.gss.sync.FileConflict
 import com.sumiri.gss.sync.RemoteAddedAction
 import com.sumiri.gss.sync.SyncController
 import com.sumiri.gss.sync.SyncInspector
+import com.sumiri.gss.ui.theme.LocalIsDarkTheme
+import com.sumiri.gss.ui.theme.smbBadgeColor
 import kotlinx.coroutines.launch
 import java.io.File
 import java.text.SimpleDateFormat
@@ -49,6 +52,18 @@ const val TASK_SYNC_ALL_ID = "SYNC_ALL"
 private enum class AutoCheckState { NONE, ERROR, SYNCED, INFO }
 
 /**
+ * 任务管理弹窗里「选中项」的文字颜色。
+ *
+ * 选中项的底色是 secondary（偏亮），文字需要足够对比：
+ *  - 深色模式：用浅色文字（onSurface，浅灰）
+ *  - 浅色模式：用黑色
+ */
+@Composable
+private fun selectedTextColor(): Color =
+    if (LocalIsDarkTheme.current) MaterialTheme.colorScheme.onSurface
+    else Color.Black
+
+/**
  * 协议标签（SMB / WebDAV）。
  *
  * 统一在这里定义，主页、任务列表、文件管理页共用，保证配色与排版一致。
@@ -58,9 +73,10 @@ fun ProtocolBadge(protocol: ProtocolType?, modifier: Modifier = Modifier) {
     val isWebdav = protocol == ProtocolType.WEBDAV
     Surface(
         color = if (isWebdav) {
-            MaterialTheme.colorScheme.tertiaryContainer
+            MaterialTheme.colorScheme.tertiary
         } else {
-            MaterialTheme.colorScheme.secondaryContainer
+            // SMB 用独立定义的配色（见 ui/theme/Color.kt 的 SmbColorDark / SmbColorLight）
+            smbBadgeColor()
         },
         shape = MaterialTheme.shapes.extraSmall,
         modifier = modifier
@@ -68,11 +84,9 @@ fun ProtocolBadge(protocol: ProtocolType?, modifier: Modifier = Modifier) {
         Text(
             text = if (isWebdav) "WebDAV" else "SMB",
             style = MaterialTheme.typography.labelSmall,
-            color = if (isWebdav) {
-                MaterialTheme.colorScheme.onTertiaryContainer
-            } else {
-                MaterialTheme.colorScheme.onSecondaryContainer
-            },
+            // 两种标签底色都偏亮（深色模式用浅色、浅色模式用深/中色），
+            // 文字统一用黑色保证可读。
+            color = Color.Black,
             maxLines = 1,
             modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
         )
@@ -747,7 +761,7 @@ fun HomeScreen(
                         // 比对话框底色略深（深色模式下略亮），列表项能清晰区分开
                         Surface(
                             color = if (isSyncAllMode) {
-                                MaterialTheme.colorScheme.primaryContainer
+                                MaterialTheme.colorScheme.secondary
                             } else {
                                 MaterialTheme.colorScheme.surfaceContainerLowest
                             },
@@ -762,7 +776,9 @@ fun HomeScreen(
                             Text(
                                 text = stringResource(R.string.home_task_select_all, taskList.size), // 全选所有任务 (%1$d 个)
                                 modifier = Modifier.padding(12.dp),
-                                style = MaterialTheme.typography.bodyMedium
+                                style = MaterialTheme.typography.bodyMedium,
+                                // 选中态底色是 secondary（偏亮），文字用对比色才看得清
+                                color = if (isSyncAllMode) selectedTextColor() else Color.Unspecified
                             )
                         }
 
@@ -774,9 +790,9 @@ fun HomeScreen(
                                 Surface(
                                     // 未选中：surfaceContainerLowest，
                                     // 比对话框底色略深（深色模式下略亮），让每张任务卡片有清晰边界。
-                                    // 选中：primaryContainer 高亮。
+                                    // 选中：secondary（次色）高亮。
                                     color = if (isSelected) {
-                                        MaterialTheme.colorScheme.primaryContainer
+                                        MaterialTheme.colorScheme.secondary
                                     } else {
                                         MaterialTheme.colorScheme.surfaceContainerLowest
                                     },
@@ -802,6 +818,8 @@ fun HomeScreen(
                                                 style = MaterialTheme.typography.titleSmall,
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis,
+                                                // 选中态底色是 secondary（偏亮），文字用对比色才看得清
+                                                color = if (isSelected) selectedTextColor() else Color.Unspecified,
                                                 modifier = Modifier.weight(1f, fill = false)
                                             )
                                             Spacer(modifier = Modifier.width(8.dp))
@@ -809,11 +827,13 @@ fun HomeScreen(
                                         }
                                         Text(
                                             text = stringResource(R.string.home_task_local_prefix_short) + task.localUri, // 本地: 
-                                            style = MaterialTheme.typography.bodySmall
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = if (isSelected) selectedTextColor() else Color.Unspecified
                                         )
                                         Text(
                                             text = stringResource(R.string.home_task_remote_prefix_short) + task.remotePath, // 远端: 
-                                            style = MaterialTheme.typography.bodySmall
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = if (isSelected) selectedTextColor() else Color.Unspecified
                                         )
                                     }
                                 }
@@ -1001,7 +1021,7 @@ fun HomeScreen(
                 }
             },
             confirmButton = {
-                // 按钮顺序：使用远端 → 保留本地 → 稍后处理
+                // 顺序：使用远端 → 保留本地（取消按钮单独在 dismissButton，位于左侧）
                 Row {
                     TextButton(
                         onClick = {
@@ -1069,16 +1089,18 @@ fun HomeScreen(
                     ) {
                         Text(stringResource(R.string.conflict_keep_local)) // 保留本地
                     }
-                    TextButton(
-                        onClick = {
-                            pendingConflicts = emptyList()
-                            conflictTask = null
-                            logText = msgConflictCancel // 稍后处理
-                        },
-                        enabled = !isOperating
-                    ) {
-                        Text(stringResource(R.string.conflict_cancel))
-                    }
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        pendingConflicts = emptyList()
+                        conflictTask = null
+                        logText = msgConflictCancel // 稍后处理
+                    },
+                    enabled = !isOperating
+                ) {
+                    Text(stringResource(R.string.conflict_cancel))
                 }
             }
         )
@@ -1310,13 +1332,15 @@ fun HomeScreen(
                             color = MaterialTheme.colorScheme.error
                         )
                     }
-                    TextButton(onClick = {
-                        remoteAddedTask = null
-                        remoteAddedList = emptyList()
-                        logText = msgCommonCancel
-                    }, enabled = !isOperating) {
-                        Text(stringResource(R.string.common_cancel))
-                    }
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    remoteAddedTask = null
+                    remoteAddedList = emptyList()
+                    logText = msgCommonCancel
+                }, enabled = !isOperating) {
+                    Text(stringResource(R.string.common_cancel))
                 }
             }
         )
@@ -1424,13 +1448,15 @@ fun HomeScreen(
                     ) {
                         Text(stringResource(R.string.remote_modified_use_local)) // 使用本地版本
                     }
-                    TextButton(onClick = {
-                        remoteModifiedTask = null
-                        remoteModifiedList = emptyList()
-                        logText = msgCommonCancel
-                    }, enabled = !isOperating) {
-                        Text(stringResource(R.string.common_cancel)) // 取消
-                    }
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    remoteModifiedTask = null
+                    remoteModifiedList = emptyList()
+                    logText = msgCommonCancel
+                }, enabled = !isOperating) {
+                    Text(stringResource(R.string.common_cancel)) // 取消
                 }
             }
         )
@@ -1474,28 +1500,6 @@ fun HomeScreen(
                 }
             },
             confirmButton = {
-                TextButton(
-                    onClick = {
-                        // 并发修改场景：整体覆盖风险高，先弹二次确认
-                        if (rebuildIsConcurrent) {
-                            pendingConcurrentConfirm = true
-                            return@TextButton
-                        }
-                        // doRebuild 是函数类型，只能用位置参数
-                        doRebuild(true)
-                    },
-                    enabled = !isOperating
-                ) {
-                    Text(
-                        if (rebuildIsWipedOut) {
-                            stringResource(R.string.rebuild_wiped_push) // 以本地为准，重新上传到远端
-                        } else {
-                            stringResource(R.string.rebuild_use_local) // 以本地为准（覆盖远端）
-                        }
-                    )
-                }
-            },
-            dismissButton = {
                 Row {
                     // 远端被清空时，远端没有任何文件，「以远端为准」等价于清空本地，因此不提供该选项
                     if (!rebuildIsWipedOut) {
@@ -1513,20 +1517,42 @@ fun HomeScreen(
                             Text(stringResource(R.string.rebuild_use_remote)) // 以远端为准（覆盖本地）
                         }
                     }
-                    TextButton(onClick = {
-                        rebuildChoiceTask = null
-                        rebuildIsWipedOut = false
-                        rebuildIsConcurrent = false
-                        logText = msgCommonCancel
-                    }, enabled = !isOperating) {
+                    TextButton(
+                        onClick = {
+                            // 并发修改场景：整体覆盖风险高，先弹二次确认
+                            if (rebuildIsConcurrent) {
+                                pendingConcurrentConfirm = true
+                                return@TextButton
+                            }
+                            // doRebuild 是函数类型，只能用位置参数
+                            doRebuild(true)
+                        },
+                        enabled = !isOperating
+                    ) {
                         Text(
                             if (rebuildIsWipedOut) {
-                                stringResource(R.string.rebuild_wiped_cancel) // 暂不处理
+                                stringResource(R.string.rebuild_wiped_push) // 以本地为准，重新上传到远端
                             } else {
-                                stringResource(R.string.common_cancel)
+                                stringResource(R.string.rebuild_use_local) // 以本地为准（覆盖远端）
                             }
                         )
                     }
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    rebuildChoiceTask = null
+                    rebuildIsWipedOut = false
+                    rebuildIsConcurrent = false
+                    logText = msgCommonCancel
+                }, enabled = !isOperating) {
+                    Text(
+                        if (rebuildIsWipedOut) {
+                            stringResource(R.string.rebuild_wiped_cancel) // 暂不处理
+                        } else {
+                            stringResource(R.string.common_cancel)
+                        }
+                    )
                 }
             }
         )

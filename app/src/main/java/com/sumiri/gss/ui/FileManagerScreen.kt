@@ -268,7 +268,8 @@ fun FileManagerScreen(
             // 路径条与顶部标题栏颜色接近，用一条细分割线明确划开（不改动任何配色）
             HorizontalDivider(
                 thickness = 1.dp,
-                color = MaterialTheme.colorScheme.outlineVariant
+                // 用 onSurfaceVariant + 半透明：surfaceVariant 和背景色太接近，线会看不见
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.18f)
             )
 
             // 28dp 超紧凑单栏合并路径条（跟随当前激活窗口）
@@ -734,6 +735,10 @@ fun FileManagerScreen(
         // 右下角仅 UI 图标的【新建文件夹】悬浮按钮 (FAB)
         FloatingActionButton(
             onClick = { showNewFolderDialog = true },
+            // 默认容器色是 primaryContainer（未定义→回退 Material 默认紫），
+            // 显式用已有的主色，跟随主题配色。
+            containerColor = MaterialTheme.colorScheme.primary,
+            contentColor = MaterialTheme.colorScheme.onPrimary,
             modifier = Modifier
                 .align(Alignment.BottomEnd)
                 .padding(16.dp)
@@ -1085,7 +1090,7 @@ private fun FilePaneListView(
                         }
                     }
                 }
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                HorizontalDivider(color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.18f))
                 }
             }
         }
