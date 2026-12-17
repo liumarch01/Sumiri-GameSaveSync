@@ -924,17 +924,37 @@ class SyncController(
 
             val localPaths = localManifest.files.map { it.relativePath }.toSet()
 
+            // 进度总数：要删除的远端多余文件 + 要上传的本地文件
+            val extraRemoteCount = remoteFiles.keys.count { it !in localPaths }
+            val total = extraRemoteCount + localManifest.files.size
+            var currentCount = 0
+
             // 1. 删除远端多余文件
             for ((relPath, item) in remoteFiles) {
                 if (relPath !in localPaths) {
-                    emit(SyncProgress(statusText = "删除远端多余文件: $relPath"))
+                    currentCount++
+                    emit(
+                        SyncProgress(
+                            transferredCount = currentCount,
+                            totalCount = total,
+                            statusText = "删除远端多余文件 ($currentCount/$total): $relPath"
+                        )
+                    )
                     clientFor(server).deleteItem(server, shareName, item.path, isDirectory = false)
                 }
             }
 
             // 2. 上传本地文件
             for (entry in localManifest.files) {
-                emit(SyncProgress(statusText = "上传: ${entry.relativePath}"))
+                currentCount++
+                emit(
+                    SyncProgress(
+                        currentFile = entry.relativePath,
+                        transferredCount = currentCount,
+                        totalCount = total,
+                        statusText = "上传 ($currentCount/$total): ${entry.relativePath}"
+                    )
+                )
                 val file = File(localDir, entry.relativePath)
                 if (!file.exists()) continue
                 val remotePath = joinRemotePath(task.remotePath, entry.relativePath)
@@ -972,17 +992,50 @@ class SyncController(
 
             // 1. 删除本地多余文件
             val localManifestBefore = LocalFileEngine.generateManifest(task.id, localDir)
+            val localPathMap = localManifestBefore.files.associateBy { it.relativePath }
             val remotePaths = remoteManifest.files.map { it.relativePath }.toSet()
+
+            // 2. 下载远端文件（跳过与本地内容一致的）
+            //
+            // 两边清单里都已经有 MD5（本地刚算过，远端来自 manifest.json 或被下载校验过），
+            // 直接比对即可判断是否一致，一致就不必再下载一遍。
+            // 先筛出确实需要下载的文件，再用「删除数 + 下载数」作为进度总数 ——
+            // 跳过的文件不计入，否则会变成 (x/全部文件数)。
+            val toDownload = remoteManifest.files.filter { entry ->
+                val localEntry = localPathMap[entry.relativePath]
+                localEntry == null || localEntry.md5 != entry.md5
+            }
+            val skippedCount = remoteManifest.files.size - toDownload.size
+
+            // 进度总数：要删除的本地多余文件 + 实际要下载的文件
+            val extraLocalCount = localManifestBefore.files.count { it.relativePath !in remotePaths }
+            val total = extraLocalCount + toDownload.size
+            var currentCount = 0
+
             for (entry in localManifestBefore.files) {
                 if (entry.relativePath !in remotePaths) {
-                    emit(SyncProgress(statusText = "删除本地多余文件: ${entry.relativePath}"))
+                    currentCount++
+                    emit(
+                        SyncProgress(
+                            transferredCount = currentCount,
+                            totalCount = total,
+                            statusText = "删除本地多余文件 ($currentCount/$total): ${entry.relativePath}"
+                        )
+                    )
                     File(localDir, entry.relativePath).delete()
                 }
             }
 
-            // 2. 下载远端全部文件
-            for (entry in remoteManifest.files) {
-                emit(SyncProgress(statusText = "下载: ${entry.relativePath}"))
+            for (entry in toDownload) {
+                currentCount++
+                emit(
+                    SyncProgress(
+                        currentFile = entry.relativePath,
+                        transferredCount = currentCount,
+                        totalCount = total,
+                        statusText = "下载 ($currentCount/$total): ${entry.relativePath}"
+                    )
+                )
                 val target = File(localDir, entry.relativePath)
                 target.parentFile?.mkdirs()
                 val remotePath = joinRemotePath(task.remotePath, entry.relativePath)
@@ -994,6 +1047,9 @@ class SyncController(
                     }
                 }
             }
+            if (skippedCount > 0) {
+                emit(SyncProgress(statusText = "跳过 $skippedCount 个与本地一致的文件"))
+            }
 
             // 3. 写清单与 base
             // 本地文件刚下载完成，本轮已拿到远端清单，base 直接用远端时间
@@ -1002,11 +1058,13 @@ class SyncController(
                 context, task.id, task.protocol, finalManifest,
                 remoteManifest.files.associate { it.relativePath to it.lastModified }
             )
-            // 远端清单也要回写：若远端文件曾被外部修改（大小与清单记录不一致），
-            // 这里就是修复不一致状态的时机——否则下次扫描仍会判成「外部修改」，
-            // 同步完却依然提示未同步。
-            runCatching {
-                clientFor(server).writeManifest(server, shareName, task.remotePath, remoteManifest)
+            // 远端清单通常不需要重写：这里只是把远端文件下载到本地，远端文件没有被修改。
+            // 唯一的例外：远端文件此前被绕过 App 改过（磁盘大小与清单记录不一致），
+            // 这时不重写清单，下次扫描仍会判成「外部修改」并一直弹窗。
+            if (remoteState.remotelyModifiedOutsideApp.isNotEmpty()) {
+                runCatching {
+                    clientFor(server).writeManifest(server, shareName, task.remotePath, remoteManifest)
+                }
             }
             emit(SyncProgress(statusText = "已以远端为准重建完成", isCompleted = true))
         }
