@@ -4,7 +4,7 @@
 
 ## 开发者本人的话
 
-- 此文档由 agent 生成于 2026/12/02，**使用前先确认当前实际日期**；间隔过久可能已与代码不符，需重新核对
+- 此文档由 agent 生成于2026/12/17，版本号v0.0.9，**使用前先确认当前实际日期**；间隔过久可能已与实际代码不符，需重新核对
 
 ---
 
@@ -65,11 +65,14 @@
 ## 二、项目结构
 
 ```
+MainActivity.kt / MainApplication.kt
 data/model/    Manifest FileEntry SyncTask RemoteServer RemoteFileItem AppConfig
 data/local/    LocalFileEngine PreferencesManager
 data/remote/   StorageClient(接口) StorageClientFactory ResultExt
                SmbStorageClient WebdavStorageClient
-sync/          DiffEngine SyncController
+sync/          DiffEngine SyncController SyncInspector AutoSyncEngine
+service/       LocalizedContext NotifySpec SyncRunState SyncTileService TileSyncRunner
+               SyncNotifications SyncNotificationPoster SyncForegroundService
 ui/            MainScreen HomeScreen FileManagerScreen SettingsScreen theme/
 util/          FileOpener
 ```
@@ -82,8 +85,16 @@ SMB 用 smbj 0.15.0，WebDAV 用 OkHttp 4.12.0，序列化用 Gson 2.15.0，AGP 
 构建参数：`compileSdk 35` / `minSdk 26` / `targetSdk 35` / `buildToolsVersion 35.0.0`。
 
 权限（`AndroidManifest.xml`）：`INTERNET`、`ACCESS_NETWORK_STATE`、
-`READ_EXTERNAL_STORAGE`(≤32)、`WRITE_EXTERNAL_STORAGE`(≤29)、`MANAGE_EXTERNAL_STORAGE`，
+`READ_EXTERNAL_STORAGE`(≤32)、`WRITE_EXTERNAL_STORAGE`(≤29)、`MANAGE_EXTERNAL_STORAGE`、
+`POST_NOTIFICATIONS`、`FOREGROUND_SERVICE`、`FOREGROUND_SERVICE_DATA_SYNC`，
 另有 `FileProvider`（authority `${applicationId}.fileprovider`，配置见 `res/xml/file_paths.xml`）。
+
+组件：
+- `MainActivity`：主界面；带 `QS_TILE_PREFERENCES` intent-filter（长按快捷磁贴打开应用）。
+- `SyncTileService`：控制中心快捷磁贴（`QS_TILE`），点击直接启动 `TileSyncRunner`（进程内协程，不起前台服务）；
+  磁贴状态由 `SyncRunState` + `SyncTileService.refreshStates()` 维护。
+- `SyncForegroundService`：前台服务（备用，磁贴当前不走它）。
+- `MainApplication`：创建通知通道（`SyncNotifications.createChannels`）。
 
 ---
 
@@ -94,6 +105,8 @@ SMB 用 smbj 0.15.0，WebDAV 用 OkHttp 4.12.0，序列化用 Gson 2.15.0，AGP 
 - SMB 走局域网，已完全可用；**改 WebDAV 时绝不触碰此文件**
 - `writeManifest` 是**直接覆盖写**，不要改回 `.tmp + rename`
   - Windows SMB 上 rename 会返回 `ACCESS_DENIED`，导致「实际成功却报错」
+- `SMBClient` / `DiskShare` 已做连接复用 + 失败重试（`executeOnShare` 内 `isTransportFailure` 判断）；
+  改动时不要破坏「同一 key（server|share）复用、失败重置重建」的逻辑
 
 ### 2. `StorageClient` 接口改一处影响两端
 
@@ -123,15 +136,32 @@ manifest_base_${协议}_${taskId}.json   // 必须带协议
 - 四队列：`pushUpload` / `pushDeleteRemote` / `pullDownload` / `pullDeleteLocal`
 - 冲突与基准：`conflicts`、`needsBaseRebuildChoice`、`canPushSafely`、`canPullSafely`
 - 远端异常标记：`remoteWipedOut`、`remoteDeletedButLocalExists`、`remoteDeletedNormally`、
-  `remoteAddedOutsideApp`、`remoteManifestMissing`
+  `remoteAddedOutsideApp`、`remoteModifiedOutsideApp`、`remoteManifestMissing`
+- 并发标记：`hasConcurrentChanges`（本地和远端都相对 base 改过，**即使改了不同文件**，也不能逐文件合并）
 
-改动任一分支后，必须检查这三处口径是否一致：
+改动任一分支后，必须检查这**三处**口径是否一致：
 
-1. `SyncController.pushToSmb`（约 108 行）的拦截顺序
-2. `SyncController.pullFromSmb`（约 319 行）的拦截顺序
-3. `HomeScreen` 状态检测的统计逻辑
+1. `SyncController.pushToSmb` 的拦截顺序
+2. `SyncController.pullFromSmb` 的拦截顺序
+3. `HomeScreen` 状态检测的统计逻辑（经 `SyncInspector.inspect`）
+
+两处流程的拦截顺序（必须一致）：
+
+```
+4.1  base 丢失 / 远端被清空   → 基准选择弹窗（清空时另一套文案）
+4.15 并发修改（hasConcurrentChanges）→ 以本地为准 / 以远端为准（+二次确认）
+4.2  冲突（conflicts）        → 冲突弹窗
+4.3  外部删除（remoteDeletedButLocalExists）→ 远端文件不存在弹窗
+4.4  外部新增（remoteAddedOutsideApp）      → 未知来源弹窗
+4.5  外部修改（remoteModifiedOutsideApp）   → 外部修改弹窗（以远端为准 / 以本地为准）
+4.5(拉取)  本地有未推送变动 → 提示先推送
+```
 
 ⚠️ 三处不一致会出现「提示已同步，点按钮却弹冲突」
+
+“外部修改”的判据：**远端磁盘文件大小** vs **远端 manifest.json 记录的 size** 不一致
+（App 写完会重写清单，正常同步不会不一致）。检测在 `buildRemoteManifest`，按相对路径精确匹配
+`storedMap[relativePath]`（不能用「文件名+大小」兜底匹配，大小不同兜底键命中不了）。
 
 ### 6. manifest.json 的排除规则
 
@@ -163,6 +193,14 @@ manifest_base_${协议}_${taskId}.json   // 必须带协议
 - 所有按任务取服务器配置的地方必须用 `serverForTask(task)`
 - 文件管理页**跟随设置里的协议**，不要加回切换按钮
 
+### 10. 重建基准必须同时写远端清单
+
+`forceRebuild(preferLocal = false)`（以远端为准）的结尾第 3 步除了 `saveBaseManifestAligned`
+还要 `writeManifest`，把重建后的远端状态回写。
+**曾经漏写**，导致远端文件曾被外部修改后，清单里的 size 仍是旧值 → 下次扫描再次判「外部修改」→
+「同步完却仍提示未同步」。
+`forceRebuild(preferLocal = true)` 本来就写，两分支都要写。
+
 ---
 
 ## 四、静态检查（不构建）
@@ -190,7 +228,7 @@ $env:JAVA_HOME = "D:\Android Studio\jbr"
 
 其他环境事实：
 
-- 本机 **`git` 不在 PATH**，助手无法执行 git 命令；需要看仓库状态时可读 `.git/index`
+- 本机有git，但由用户控制非特别要求不允许使用；需要看仓库状态时可读 `.git/index`
 - Gradle 缓存与 `.gradle` 目录在工作区外，助手无写权限（这也是无法构建的原因之一）
 
 ---
@@ -207,11 +245,16 @@ $env:JAVA_HOME = "D:\Android Studio\jbr"
 | 情况 | 处理 |
 |---|---|
 | 两边都改 / 一边删一边改 | 冲突弹窗 |
+| 本地与远端都相对 base 改过（即使改了不同文件） | 并发修改弹窗（整体选边 + 二次确认） |
 | 外部删除（manifest 有但磁盘无） | 远端文件不存在弹窗 |
 | 外部新增（磁盘有但 manifest 无） | 未知来源弹窗 |
+| 外部修改（远端磁盘大小 ≠ manifest 记录大小） | 外部修改弹窗（以远端为准 / 以本地为准） |
 | base 丢失且两边有文件 | 基准选择弹窗 |
 | 远端被清空 | 清空确认弹窗 |
 | 本地有未推送变动但点了同步 | 提示先推送 |
+
+弹窗按钮约定：**取消按钮放 `dismissButton`（最左）**，决策选项放 `confirmButton`；
+不要把取消塞进 `confirmButton` 的 Row 里（会夹在选项中间）。
 
 **推送时若发现远端删了文件**：正规删除提示点同步，外部删除弹窗询问。
 
@@ -237,16 +280,56 @@ buildRemoteManifest() =
   ```
 
 - XML 注释里**不能出现 `--`**，分隔线用 `═` 或 `─`
-- 分组顺序与界面结构保持一致（现有 11 组，见中文表分组标题）
+- 分组顺序与界面结构保持一致（现有 7 个大分组 `[1]`~`[7]`，大组内用 `4.1` 这类小分组，见中文表分组标题）
 - 新建语言表时，key 必须存在于中文表中，不要引入中文表没有的 key
 
 ---
 
-## 七、给助手的新会话开场提示
+## 七、现有功能与机制（2026/12/17-v0.0.9）
 
-```text
-这是 GameSS 安卓项目（Kotlin + Compose + SMB/WebDAV 存档同步）。
-请先读 AGENTS.md，然后读 StorageClient.kt、SyncController.kt、
-DiffEngine.kt、HomeScreen.kt 了解现状。
-注意：不要执行任何 git 写操作，提交由我用 GitHub Desktop 手动完成。
-```
+### 同步入口（首页）
+
+- **双按钮模式**（设置开关 `use_explicit_action_buttons`）：分别有「推送」「同步」按钮。
+- **单按钮模式**（默认）：一个「智能同步」按钮；点击后先 `SyncInspector.inspect`：
+  - 有需用户决策的问题 → 走 `runPush()` 触发对应弹窗
+  - 本地有改动 / 远端有改动 / 两边都有 → 分别推送 / 拉取 / 并发处理
+  - 都没有 → 提示「已同步」
+- 推送/拉取的核心逻辑在 `HomeScreen` 的 `runPush` / `runPull` 两个 lambda 里，两模式共用。
+
+### 状态检测与校验（应用内与磁贴共用）
+
+- `SyncInspector.inspect(...)` 统一做「本地扫描 + 远端扫描 + 3-Way 比对」，返回 `TaskInspection`
+  （计数 + 标记 + `needsUserDecision`）。
+- 应用内刷新：`allowManifestRebuild = true`（远端清单丢失且内容一致时可静默补回）。
+- 磁贴路径：`allowManifestRebuild = false`（磁贴**绝不写远端**，清单丢失 → 交给用户到应用内处理）。
+- `AutoSyncEngine` 基于 `TaskInspection` 决定：推 / 拉 / 需要到应用内决策（`NeedsUserAction`）。
+- 磁贴同步流程：`TileSyncRunner.start` → `SyncRunState.tryAcquire` → 发进度通知 → `runOnce`（逐个任务）
+  → 释放锁 → 刷新磁贴 → 发结果通知（`SyncNotificationPoster`，独立通知 ID，避免被进度通知压制）。
+
+### 设置项（`PreferencesManager`）
+
+- 存储协议（SMB / WebDAV，在设置页里点标题行切换；文件管理页不提供切换按钮）
+- 显示隐藏文件（仅影响文件管理列表显示；`isHiddenFile` 还包含 manifest.json / .tmp）
+- 使用具体操作按钮（`use_explicit_action_buttons`）
+- 主题外观（LIGHT / DARK / 跟随系统，`themeMode`）
+- 系统语言（`appLanguage`）
+
+### 主题与配色约定
+
+- 所有颜色定义在 `ui/theme/Theme.kt`，基础色在 `ui/theme/Color.kt`；界面一律引用
+  `MaterialTheme.colorScheme.*`（未定义字段会回退 Material 默认紫，所以要新增/改用已有字段）。
+- **弹窗必须写在 `GameSSTheme { }` 作用域内**，否则拿不到主题配色（曾经重置弹窗写在作用域外 → 变紫）。
+- 深浅模式判断：用 `LocalIsDarkTheme`（`Theme.kt` 提供，跟随 `GameSSTheme(darkTheme=...)`），
+  **不要用 `isSystemInDarkTheme()`**（应用有强制浅色/深色选项）。
+- 卡片统一：底色 `surface`、shape `shapes.medium`、`shadowElevation = 1.dp`、**不要设 `tonalElevation`**
+  （`ElevatedCard` 内部只传 shadowElevation；设了 tonal 会叠色调，浅色模式会不一致）。
+- `error` / `errorContainer` / `onErrorContainer` 保持 Material 默认红（不覆盖）。
+- 分割线 / 分隔符：用 `onSurfaceVariant.copy(alpha = ~0.12f)`，太深或太浅都会看不见。
+
+### 文件管理页
+
+- 左右双栏（本地 / 远端），跟随设置里的协议；分割线只在文件列表下方一处；
+  路径条上方那条分割线由全局标题栏统一提供，**不要重复加**。
+- 复制文件夹时无条件排除 Windows 系统文件（`isWindowsSystemFile`）；
+  列表显示隐藏文件受开关控制（`isHiddenFile`）。
+- 新建文件夹（FAB）无阴影（与卡片样式统一）。

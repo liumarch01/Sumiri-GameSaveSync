@@ -265,12 +265,7 @@ fun FileManagerScreen(
                 }
             }
 
-            // 路径条与顶部标题栏颜色接近，用一条细分割线明确划开（不改动任何配色）
-            HorizontalDivider(
-                thickness = 1.dp,
-                // 用 onSurfaceVariant + 半透明：surfaceVariant 和背景色太接近，线会看不见
-                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.18f)
-            )
+            // 路径条与顶部标题栏的分割线由 MainScreen 的全局标题栏统一提供，这里不再重复画
 
             // 28dp 超紧凑单栏合并路径条（跟随当前激活窗口）
             Surface(
@@ -739,6 +734,13 @@ fun FileManagerScreen(
             // 显式用已有的主色，跟随主题配色。
             containerColor = MaterialTheme.colorScheme.primary,
             contentColor = MaterialTheme.colorScheme.onPrimary,
+            // 去掉默认阴影（6dp），与卡片样式统一
+            elevation = FloatingActionButtonDefaults.elevation(
+                defaultElevation = 0.dp,
+                pressedElevation = 0.dp,
+                focusedElevation = 0.dp,
+                hoveredElevation = 0.dp
+            ),
             modifier = Modifier
                 .align(Alignment.BottomEnd)
                 .padding(16.dp)

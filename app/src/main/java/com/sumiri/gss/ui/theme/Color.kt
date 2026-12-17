@@ -4,12 +4,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 
 // 深色模式==========
-val Purple80 = Color(0xFF6098FF)
-val PurpleGrey80 = Color(0xFF7EA1DC)
+val Blue80 = Color(0xFF6098FF)
+val BlueGrey80 = Color(0xFF7EA1DC)
 val Pink80 = Color(0xB3FF9B9B)
 // 浅色模式==========
-val Purple40 = Color(0xFF4F98FF)
-val PurpleGrey40 = Color(0xFFBDD8FF)
+val Blue40 = Color(0xFF4F98FF)
+val BlueGrey40 = Color(0xFFBDD8FF)
 val Pink40 = Color(0xCCFFB4B4)
 
 /** SMB（深色模式） */

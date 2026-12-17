@@ -428,8 +428,13 @@ fun HomeScreen(
         autoCheckTip?.let { tipText ->
             val isError = taskList.isEmpty() || !isSmbAvailable
             Surface(
-                color = if (isError) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
-                shape = MaterialTheme.shapes.small,
+                // 正常态与「同步任务管理器」卡片同色（surface），保持一致
+                color = if (isError) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.surface,
+                // shape 与 ElevatedCard 一致（CardDefaults.shape = shapes.medium），否则阴影轮廓不一样
+                shape = MaterialTheme.shapes.medium,
+                // 只设 shadowElevation：ElevatedCard 内部只传 shadowElevation，不传 tonalElevation。
+                // 设了 tonalElevation 会给表面叠一层色调，浅色模式下能看出和 ElevatedCard 不一样。
+                shadowElevation = 1.dp,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Row(
@@ -719,8 +724,12 @@ fun HomeScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = 160.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            shape = MaterialTheme.shapes.medium
+            // 与「同步任务管理器」卡片同色（surface），保持一致
+            color = MaterialTheme.colorScheme.surface,
+            shape = MaterialTheme.shapes.medium,
+            // 只设 shadowElevation：ElevatedCard 内部只传 shadowElevation，不传 tonalElevation。
+            // 设了 tonalElevation 会给表面叠一层色调，浅色模式下能看出和 ElevatedCard 不一样。
+            shadowElevation = 1.dp
         ) {
             Box(modifier = Modifier.padding(12.dp)) {
                 Text(
