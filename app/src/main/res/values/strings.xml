@@ -88,6 +88,8 @@
     <string name="home_repair_local_confirm_title">确认修复本地存档？</string> <!-- zh-new -->
     <string name="home_repair_local_confirm_message">"本地存档将恢复为远端存档，新增或新修改的内容会被覆盖，此操作无法撤销！确定继续吗？"</string> <!-- zh-new -->
     <string name="home_repair_local_confirm_ok">确定修复</string> <!-- zh-new -->
+    <string name="home_repair_local_toast_success">修复成功</string> <!-- zh-new -->
+    <string name="home_repair_local_toast_failed">修复失败</string> <!-- zh-new -->
     <!-- 修改映射名称弹窗 -->
     <string name="home_rename_task_title">修改任务名称</string>
     <string name="home_rename_task_label">新的任务名称</string>

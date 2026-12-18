@@ -42,6 +42,8 @@ import com.sumiri.gss.sync.SyncInspector
 import com.sumiri.gss.ui.theme.LocalIsDarkTheme
 import com.sumiri.gss.ui.theme.smbBadgeColor
 import kotlinx.coroutines.launch
+import android.widget.Toast
+import kotlinx.coroutines.delay
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -109,6 +111,23 @@ fun HomeScreen(
     val context = LocalContext.current // 仅用于传给 SyncController / SMB 客户端，不在此读取字符串资源
     val coroutineScope = rememberCoroutineScope()
     val scrollState = rememberScrollState()
+
+    // 1 秒自动取消 / 覆盖的 Toast 引用（与 FileManagerScreen 的 showFastToast 一致）
+    var activeToast by remember { mutableStateOf<Toast?>(null) }
+
+    fun showFastToast(msg: String) {
+        activeToast?.cancel()
+        val toast = Toast.makeText(context, msg, Toast.LENGTH_SHORT)
+        activeToast = toast
+        toast.show()
+        coroutineScope.launch {
+            @Suppress("DEPRECATION") // 用 Long 毫秒版本的 delay 是为了避免额外引入 kotlin.time 依赖
+            delay(2000L)
+            if (activeToast == toast) {
+                toast.cancel()
+            }
+        }
+    }
 
     // 用于按任务协议取得服务器配置
     val prefsManager = remember { PreferencesManager(context) }
@@ -187,6 +206,8 @@ fun HomeScreen(
     val msgOpDeleteRemote = stringResource(R.string.op_delete_remote) // 正在删除远端文件…
     val msgOpRebuildLocal = stringResource(R.string.op_rebuild_local) // 正在以本地为准重建…
     val msgOpRebuildRemote = stringResource(R.string.op_rebuild_remote) // 正在以远端为准重建…
+    val msgRepairToastSuccess = stringResource(R.string.home_repair_local_toast_success) // 修复成功
+    val msgRepairToastFailed = stringResource(R.string.home_repair_local_toast_failed) // 修复失败
 
     // 存储客户端按服务器协议动态选择（SMB / WebDAV）
     // 注意：不要在这里传入固定的 SmbStorageClient，否则 WebDAV 配置不会生效。
@@ -492,6 +513,7 @@ fun HomeScreen(
         /** 执行推送方向，并把需要决策的情况记录到弹窗状态 */
         val runPush: () -> Unit = {
             coroutineScope.launch {
+                try {
                 isOperating = true
                 operatingDone = 0
                 operatingTotal = 0
@@ -541,12 +563,20 @@ fun HomeScreen(
                 isOperating = false
                 operatingDone = 0
                 operatingTotal = 0
+                } catch (e: Exception) {
+                    isOperating = false
+                    operatingDone = 0
+                    operatingTotal = 0
+                    operatingText = ""
+                    logText = e.message ?: e.javaClass.simpleName
+                }
             }
         }
 
         /** 执行同步（拉取）方向，并把需要决策的情况记录到弹窗状态 */
         val runPull: () -> Unit = {
             coroutineScope.launch {
+                try {
                 isOperating = true
                 operatingDone = 0
                 operatingTotal = 0
@@ -593,6 +623,13 @@ fun HomeScreen(
                 isOperating = false
                 operatingDone = 0
                 operatingTotal = 0
+                } catch (e: Exception) {
+                    isOperating = false
+                    operatingDone = 0
+                    operatingTotal = 0
+                    operatingText = ""
+                    logText = e.message ?: e.javaClass.simpleName
+                }
             }
         }
 
@@ -605,6 +642,7 @@ fun HomeScreen(
          */
         val runSmartSync: () -> Unit = {
             coroutineScope.launch {
+                try {
                 val taskItem = currentTask
                 if (taskItem == null) {
                     logText = msgNoRules
@@ -657,6 +695,13 @@ fun HomeScreen(
 
                     // ③ 两端一致
                     else -> logText = msgFullySynced
+                }
+                } catch (e: Exception) {
+                    isOperating = false
+                    operatingDone = 0
+                    operatingTotal = 0
+                    operatingText = ""
+                    logText = e.message ?: e.javaClass.simpleName
                 }
             }
         }
@@ -1065,6 +1110,7 @@ fun HomeScreen(
                     TextButton(
                         onClick = {
                             coroutineScope.launch {
+                                try {
                                 isOperating = true
                                 operatingDone = 0
                                 operatingTotal = 0
@@ -1095,6 +1141,13 @@ fun HomeScreen(
                                 operatingDone = 0
                                 operatingTotal = 0
                                 operatingText = ""
+                                } catch (e: Exception) {
+                                    isOperating = false
+                                    operatingDone = 0
+                                    operatingTotal = 0
+                                    operatingText = ""
+                                    logText = e.message ?: e.javaClass.simpleName
+                                }
                             }
                         },
                         enabled = !isOperating
@@ -1104,6 +1157,7 @@ fun HomeScreen(
                     TextButton(
                         onClick = {
                             coroutineScope.launch {
+                                try {
                                 isOperating = true
                                 operatingDone = 0
                                 operatingTotal = 0
@@ -1134,6 +1188,13 @@ fun HomeScreen(
                                 operatingDone = 0
                                 operatingTotal = 0
                                 operatingText = ""
+                                } catch (e: Exception) {
+                                    isOperating = false
+                                    operatingDone = 0
+                                    operatingTotal = 0
+                                    operatingText = ""
+                                    logText = e.message ?: e.javaClass.simpleName
+                                }
                             }
                         },
                         enabled = !isOperating
@@ -1205,6 +1266,7 @@ fun HomeScreen(
                 TextButton(
                     onClick = {
                         coroutineScope.launch {
+                            try {
                             isOperating = true
                             operatingDone = 0
                             operatingTotal = 0
@@ -1231,6 +1293,13 @@ fun HomeScreen(
                             operatingDone = 0
                             operatingTotal = 0
                             operatingText = ""
+                            } catch (e: Exception) {
+                                isOperating = false
+                                operatingDone = 0
+                                operatingTotal = 0
+                                operatingText = ""
+                                logText = e.message ?: e.javaClass.simpleName
+                            }
                         }
                     },
                     enabled = !isOperating
@@ -1243,6 +1312,7 @@ fun HomeScreen(
                     TextButton(
                         onClick = {
                             coroutineScope.launch {
+                                try {
                                 isOperating = true
                                 operatingDone = 0
                                 operatingTotal = 0
@@ -1269,6 +1339,13 @@ fun HomeScreen(
                                 operatingDone = 0
                                 operatingTotal = 0
                                 operatingText = ""
+                                } catch (e: Exception) {
+                                    isOperating = false
+                                    operatingDone = 0
+                                    operatingTotal = 0
+                                    operatingText = ""
+                                    logText = e.message ?: e.javaClass.simpleName
+                                }
                             }
                         },
                         enabled = !isOperating
@@ -1337,6 +1414,7 @@ fun HomeScreen(
                     TextButton(
                         onClick = {
                             coroutineScope.launch {
+                                try {
                                 isOperating = true
                                 operatingDone = 0
                                 operatingTotal = 0
@@ -1363,6 +1441,13 @@ fun HomeScreen(
                                 operatingDone = 0
                                 operatingTotal = 0
                                 operatingText = ""
+                                } catch (e: Exception) {
+                                    isOperating = false
+                                    operatingDone = 0
+                                    operatingTotal = 0
+                                    operatingText = ""
+                                    logText = e.message ?: e.javaClass.simpleName
+                                }
                             }
                         },
                         enabled = !isOperating
@@ -1372,6 +1457,7 @@ fun HomeScreen(
                     TextButton(
                         onClick = {
                             coroutineScope.launch {
+                                try {
                                 isOperating = true
                                 operatingDone = 0
                                 operatingTotal = 0
@@ -1398,6 +1484,13 @@ fun HomeScreen(
                                 operatingDone = 0
                                 operatingTotal = 0
                                 operatingText = ""
+                                } catch (e: Exception) {
+                                    isOperating = false
+                                    operatingDone = 0
+                                    operatingTotal = 0
+                                    operatingText = ""
+                                    logText = e.message ?: e.javaClass.simpleName
+                                }
                             }
                         },
                         enabled = !isOperating
@@ -1431,6 +1524,7 @@ fun HomeScreen(
     // 与「选择基准版本」弹窗动作一致，避免再写一套合并逻辑。
     val runForceRebuild: (SyncTask, Boolean, (() -> Unit)?) -> Unit = { task, preferLocal, onFinished ->
         coroutineScope.launch {
+            try {
             isOperating = true
             operatingDone = 0
             operatingTotal = 0
@@ -1438,6 +1532,8 @@ fun HomeScreen(
             val localDir = File(task.localUri)
             localDir.mkdirs()
             val (taskServer, taskShare) = serverForTask(task)
+            var rebuildFailed = false
+            var rebuildCompleted = false
             syncController.forceRebuild(
                 context = context,
                 task = task,
@@ -1450,6 +1546,8 @@ fun HomeScreen(
                 progress.statusText.takeIf { it.isNotBlank() }?.let { operatingText = it }
                 operatingDone = progress.transferredCount
                 operatingTotal = progress.totalCount
+                if (progress.error != null) rebuildFailed = true
+                if (progress.isCompleted) rebuildCompleted = true
             }
             rebuildChoiceTask = null
             rebuildIsWipedOut = false
@@ -1461,6 +1559,31 @@ fun HomeScreen(
             operatingTotal = 0
             operatingText = ""
             onFinished?.invoke()
+            // 结果提示气泡：失败（含未完成）→ 修复失败，成功 → 修复成功
+            if (rebuildFailed || !rebuildCompleted) {
+                // 失败时关掉“映射任务管理”弹窗，让用户能直接看到主页的【实时同步日志】里的错误信息
+                showTaskManageDialog = false
+                showFastToast(msgRepairToastFailed)
+            } else {
+                showFastToast(msgRepairToastSuccess)
+            }
+            } catch (e: Exception) {
+                isOperating = false
+                operatingDone = 0
+                operatingTotal = 0
+                operatingText = ""
+                logText = e.message ?: e.javaClass.simpleName
+                // 出异常时也要收尾：否则修复弹窗 / 基准选择弹窗会一直开着
+                rebuildChoiceTask = null
+                rebuildIsWipedOut = false
+                rebuildIsConcurrent = false
+                pendingConcurrentConfirm = null
+                refreshTrigger++
+                onFinished?.invoke()
+                // 失败时关掉“映射任务管理”弹窗，让用户能直接看到主页的【实时同步日志】里的错误信息
+                showTaskManageDialog = false
+                showFastToast(msgRepairToastFailed)
+            }
         }
     }
 

@@ -112,7 +112,7 @@ fun FileManagerScreen(
         toast.show()
         coroutineScope.launch {
             @Suppress("DEPRECATION") // 用 Long 毫秒版本的 delay 是为了避免额外引入 kotlin.time 依赖
-            delay(1000L)
+            delay(2000L)
             if (activeToast == toast) {
                 toast.cancel()
             }

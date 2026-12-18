@@ -155,15 +155,22 @@ class SyncController(
 
         emit(SyncProgress(statusText = "正在扫描远端真实文件..."))
         // 3. 构建远端真实 Manifest（递归扫描 + manifest.json 的 MD5 缓存合并）
-        val remoteState = buildRemoteManifest(
-            context = context,
-            server = server,
-            shareName = shareName,
-            remoteTaskFolder = task.remotePath,
-            taskId = task.id,
-            protocol = task.protocol,
-            onProgress = { msg -> emit(SyncProgress(statusText = msg)) }
-        )
+        //    与 pullFromSmb 保持一致：远端扫描失败（断网 / 服务器不可达）时返回错误进度，
+        //    不能把异常抛给 UI 导致闪退。
+        val remoteState = try {
+            buildRemoteManifest(
+                context = context,
+                server = server,
+                shareName = shareName,
+                remoteTaskFolder = task.remotePath,
+                taskId = task.id,
+                protocol = task.protocol,
+                onProgress = { msg -> emit(SyncProgress(statusText = msg)) }
+            )
+        } catch (e: Exception) {
+            emit(SyncProgress(error = "无法读取远端数据: ${e.message}"))
+            return@flow
+        }
         val remoteManifest = remoteState.manifest
 
         // 4. 3-Way 增量 Diff 比对
@@ -979,15 +986,24 @@ class SyncController(
             saveBaseManifestAligned(context, task.id, task.protocol, localManifest, rebuildTimeMap)
             emit(SyncProgress(statusText = "已以本地为准重建完成", isCompleted = true))
         } else {
-            // 以远端为准：删除本地所有文件，再下载远端全部文件
-            val remoteState = buildRemoteManifest(
-                context = context,
-                server = server,
-                shareName = shareName,
-                remoteTaskFolder = task.remotePath,
-                taskId = task.id,
-                protocol = task.protocol
-            )
+            // 以远端为准：删除本地所有文件，再下载远端全部文件。
+            //
+            // 这是「修复本地存档」用的路径：本地坏了才需要拿远端来修复。
+            // 此时不做任何冲突/外部修改拦截 —— 远端有问题时这里选了也没意义，
+            // 而「两边同时出问题」的概率极低，直接按远端内容覆盖本地即可。
+            val remoteState = try {
+                buildRemoteManifest(
+                    context = context,
+                    server = server,
+                    shareName = shareName,
+                    remoteTaskFolder = task.remotePath,
+                    taskId = task.id,
+                    protocol = task.protocol
+                )
+            } catch (e: Exception) {
+                emit(SyncProgress(error = "无法读取远端数据: ${e.message}"))
+                return@flow
+            }
             val remoteManifest = remoteState.manifest
 
             // 1. 删除本地多余文件
