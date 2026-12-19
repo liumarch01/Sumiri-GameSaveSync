@@ -4,9 +4,10 @@
 - 项目采用类似与Steam云存档的同步方式，通过对比文件的时间戳、文件大小，哈希值等方式来实现对比上传/同步最新的存档文件
 - 项目使用Android Studio开发，下载源码直接导入即可
 <p align="left">
-  <img src="README/1.png" width="25%" />
-  <img src="README/2.png" width="25%" />
-  <img src="README/3.png" width="25%" />
+  <img src="README/1.png" width="20%" />
+  <img src="README/2.png" width="20%" />
+  <img src="README/3.png" width="20%" />
+  <img src="README/4.png" width="20%" />
 </p>
 
 ---
@@ -51,4 +52,4 @@
 - 加入一些抽象小玩意~
 
 ---
-- 2026/12/13 - 21:15
+- 2026/12/19 - 22:40

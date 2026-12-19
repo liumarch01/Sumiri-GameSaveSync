@@ -29,8 +29,11 @@ object SyncNotificationPoster {
      *
      * 走「同步进度」通道（低重要性：不出横幅、不响铃），
      * 表示同步正在进行，直到 [post] 把它替换成结果通知。
+     *
+     * @param done 已完成的传输数量
+     * @param total 需要传输的总数量；0 表示总量未知（显示不确定进度条）
      */
-    fun showProgress(context: Context) {
+    fun showProgress(context: Context, done: Int = 0, total: Int = 0) {
         if (!hasPermission(context)) {
             Log.w(TAG, "no POST_NOTIFICATIONS permission, progress notification dropped")
             return
@@ -39,9 +42,20 @@ object SyncNotificationPoster {
         runCatching {
             manager.notify(
                 SyncNotifications.NOTIFICATION_ID_PROGRESS,
-                SyncNotifications.buildProgress(context, subtitle = null)
+                SyncNotifications.buildProgress(context, subtitle = null, done = done, total = total)
             )
         }.onFailure { Log.w(TAG, "showProgress failed", it) }
+    }
+
+    /**
+     * 取消「进行中」通知。
+     *
+     * 回到主页时调用：主页有自己的进度条，不再需要通知。
+     * 不影响结果通知（结果通知用独立 ID）。
+     */
+    fun cancelProgress(context: Context) {
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return
+        runCatching { manager.cancel(SyncNotifications.NOTIFICATION_ID_PROGRESS) }
     }
 
     /**

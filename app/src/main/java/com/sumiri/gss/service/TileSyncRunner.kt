@@ -104,8 +104,16 @@ object TileSyncRunner {
             val result = engine.run(
                 context = context,
                 task = task,
-                // 进度通知只显示固定的「正在同步…」，不显示 (当前/总数)
-                onProgress = { }
+                // 进度文案固定显示在通知标题里，这里只需要更新进度条
+                onProgress = { },
+                onProgressDetail = { p ->
+                    // total > 0：传输阶段，确定进度；total == 0：扫描/对比阶段，不确定进度
+                    SyncNotificationPoster.showProgress(
+                        context,
+                        done = p.transferredCount,
+                        total = p.totalCount
+                    )
+                }
             )
             lastResult = result
             // 遇到需要用户处理 / 失败 / 未执行就结束本轮

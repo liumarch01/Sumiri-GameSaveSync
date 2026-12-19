@@ -23,6 +23,9 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.LifecycleOwner
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
@@ -39,6 +42,9 @@ import com.sumiri.gss.sync.FileConflict
 import com.sumiri.gss.sync.RemoteAddedAction
 import com.sumiri.gss.sync.SyncController
 import com.sumiri.gss.sync.SyncInspector
+import com.sumiri.gss.service.AutoCheckState
+import com.sumiri.gss.service.HomeSyncState
+import com.sumiri.gss.service.SyncNotificationPoster
 import com.sumiri.gss.ui.theme.LocalIsDarkTheme
 import com.sumiri.gss.ui.theme.smbBadgeColor
 import kotlinx.coroutines.launch
@@ -51,8 +57,7 @@ import java.util.Locale
 
 const val TASK_SYNC_ALL_ID = "SYNC_ALL"
 
-/** 自动检测结果状态，用于决定提示卡片上的图标 */
-private enum class AutoCheckState { NONE, ERROR, SYNCED, INFO }
+/** 自动检测结果状态（定义在 service 包的 HomeSyncState 里，跨页面保留） */
 
 /**
  * 任务管理弹窗里「选中项」的文字颜色。
@@ -109,8 +114,52 @@ fun HomeScreen(
     useExplicitActionButtons: Boolean = true
 ) {
     val context = LocalContext.current // 仅用于传给 SyncController / SMB 客户端，不在此读取字符串资源
-    val coroutineScope = rememberCoroutineScope()
     val scrollState = rememberScrollState()
+
+    // 主页是否在前台显示：用于决定「同步进行中」时显示页面内进度还是通知。
+    //
+    // 两个条件任一不满足就视为不在前台：
+    //  1) HomeScreen 不在组合中（切到文件管理 / 设置页）
+    //  2) Activity 不在 resumed 状态（退到桌面 / 锁屏，此时 HomeScreen 仍在组合里）
+    val lifecycleOwner = context as? LifecycleOwner
+    DisposableEffect(lifecycleOwner) {
+        HomeSyncState.homeInComposition = true
+        val observer = if (lifecycleOwner != null) {
+            LifecycleEventObserver { _, event ->
+                when (event) {
+                    Lifecycle.Event.ON_RESUME -> {
+                        HomeSyncState.appForeground = true
+                        if (HomeSyncState.homeInComposition) {
+                            // 回到主页：主页自己有进度显示，通知里的「进行中」可以撤掉
+                            SyncNotificationPoster.cancelProgress(context)
+                        }
+                        HomeSyncState.refreshHomeVisible()
+                    }
+                    Lifecycle.Event.ON_PAUSE -> {
+                        HomeSyncState.appForeground = false
+                        HomeSyncState.refreshHomeVisible()
+                    }
+                    else -> Unit
+                }
+            }
+        } else null
+        if (observer != null && lifecycleOwner != null) {
+            lifecycleOwner.lifecycle.addObserver(observer)
+        }
+        // 进入组合时同步按当前生命周期状态设置一次（可能此时已经是 RESUMED）
+        HomeSyncState.appForeground =
+            lifecycleOwner?.lifecycle?.currentState?.isAtLeast(Lifecycle.State.RESUMED) ?: true
+        HomeSyncState.refreshHomeVisible()
+        // 回到主页：主页自己有进度显示，通知里的「进行中」可以撤掉
+        if (HomeSyncState.homeVisible) SyncNotificationPoster.cancelProgress(context)
+        onDispose {
+            HomeSyncState.homeInComposition = false
+            if (observer != null && lifecycleOwner != null) {
+                lifecycleOwner.lifecycle.removeObserver(observer)
+            }
+            HomeSyncState.refreshHomeVisible()
+        }
+    }
 
     // 1 秒自动取消 / 覆盖的 Toast 引用（与 FileManagerScreen 的 showFastToast 一致）
     var activeToast by remember { mutableStateOf<Toast?>(null) }
@@ -120,7 +169,7 @@ fun HomeScreen(
         val toast = Toast.makeText(context, msg, Toast.LENGTH_SHORT)
         activeToast = toast
         toast.show()
-        coroutineScope.launch {
+        HomeSyncState.scope.launch {
             @Suppress("DEPRECATION") // 用 Long 毫秒版本的 delay 是为了避免额外引入 kotlin.time 依赖
             delay(2000L)
             if (activeToast == toast) {
@@ -146,15 +195,20 @@ fun HomeScreen(
         return prefsManager.loadServerFor(protocol)
     }
 
-    var isOperating by remember { mutableStateOf(false) }
+    // 运行中的同步状态放在进程级单例里：离开主页（切 Tab / 退到后台）时不会丢失，
+    // 协程也不会因 HomeScreen 离开组合而被取消。
+    var isOperating by HomeSyncState::isOperating
     // 当前正在执行的操作描述（用于弹窗内的进度提示，避免用户误以为卡死）
-    var operatingText by remember { mutableStateOf("") }
+    var operatingText by HomeSyncState::operatingText
     // 当前操作的进度：已完成数量 / 总数量（0/0 表示总量未知，进度条走不确定动画）
-    var operatingDone by remember { mutableIntStateOf(0) }
-    var operatingTotal by remember { mutableIntStateOf(0) }
+    var operatingDone by HomeSyncState::operatingDone
+    var operatingTotal by HomeSyncState::operatingTotal
     // stringResource 必须在 remember 的 lambda 之外调用（lambda 不是 @Composable 上下文）
     val initialLogText = stringResource(R.string.log_ready) // 准备就绪。可在【文件管理&映射】中添加更多游戏存档映射。
-    var logText by remember { mutableStateOf(initialLogText) }
+    // 日志同样是进程级状态：离开主页再回来还能看到之前的输出。
+    // 尚未写入过（空串）时显示初始提示。
+    var logText by HomeSyncState::logText
+    val displayedLogText = logText.ifEmpty { initialLogText }
     var showTaskManageDialog by remember { mutableStateOf(false) }
 
     // 长按绑定的 Task 菜单项目
@@ -166,11 +220,12 @@ fun HomeScreen(
 
     // 自动检测与手动刷新 trigger
     var refreshTrigger by remember { mutableIntStateOf(0) }
-    var autoCheckTip by remember { mutableStateOf<String?>(null) }
+    // 检测结论同样放在进程级单例里：从其它页面返回时直接沿用，不必重新扫描
+    var autoCheckTip by HomeSyncState::autoCheckTip
     // 检测状态：用于选择状态图标（不再依赖提示文案内容判断）
-    var autoCheckState by remember { mutableStateOf(AutoCheckState.NONE) }
-    var isSmbAvailable by remember { mutableStateOf(false) }
-    var isCheckingDiff by remember { mutableStateOf(false) }
+    var autoCheckState by HomeSyncState::autoCheckState
+    var isSmbAvailable by HomeSyncState::isSmbAvailable
+    var isCheckingDiff by HomeSyncState::isCheckingDiff
 
     // 冲突处理弹窗状态
     var pendingConflicts by remember { mutableStateOf<List<FileConflict>>(emptyList()) }
@@ -245,11 +300,18 @@ fun HomeScreen(
     val msgRemoteManifestRebuilt = stringResource(R.string.tip_remote_manifest_rebuilt) // 已自动补回远端清单，存档内容一致
 
     // 后台连通性预检与 3-Way 变动检测
-    LaunchedEffect(currentTask, taskList, isSyncAllMode, refreshTrigger) {
+    LaunchedEffect(currentTask, taskList, isSyncAllMode, refreshTrigger, isOperating) {
         if (taskList.isEmpty()) {
             autoCheckTip = msgNoRules
             autoCheckState = AutoCheckState.INFO
             isSmbAvailable = false
+            return@LaunchedEffect
+        }
+
+        // 正在同步时锁定检测器，不重新扫描：
+        // 同步进行中远端/本地状态正在变化，此时扫描结论没有意义，还会影响按钮状态。
+        // 同步结束后 isOperating 变化会重新触发本 effect，再按需检测。
+        if (isOperating) {
             return@LaunchedEffect
         }
 
@@ -512,11 +574,9 @@ fun HomeScreen(
 
         /** 执行推送方向，并把需要决策的情况记录到弹窗状态 */
         val runPush: () -> Unit = {
-            coroutineScope.launch {
+        HomeSyncState.scope.launch {
                 try {
-                isOperating = true
-                operatingDone = 0
-                operatingTotal = 0
+HomeSyncState.beginOperation()
                 val tasksToSync = if (isSyncAllMode) taskList else listOfNotNull(currentTask)
                 for ((index, taskItem) in tasksToSync.withIndex()) {
                     val targetLocalDir = File(taskItem.localUri)
@@ -553,20 +613,15 @@ fun HomeScreen(
                         logText = progress.error?.let {
                             msgPushFailedFmt.format(taskItem.id, it) // 任务 %1$s 推送失败: %2$s
                         } ?: progress.statusText
-                        operatingDone = progress.transferredCount
-                        operatingTotal = progress.totalCount
+                        HomeSyncState.updateProgress(progress.transferredCount, progress.totalCount)
                     }
                     // 出现需要用户决策的情况时，停止后续任务
                     if (pendingConflicts.isNotEmpty() || rebuildChoiceTask != null || remoteDeletedTask != null || remoteAddedTask != null || remoteModifiedTask != null) break
                 }
                 refreshTrigger++
-                isOperating = false
-                operatingDone = 0
-                operatingTotal = 0
+                HomeSyncState.endOperation()
                 } catch (e: Exception) {
-                    isOperating = false
-                    operatingDone = 0
-                    operatingTotal = 0
+                HomeSyncState.endOperation(failed = true)
                     operatingText = ""
                     logText = e.message ?: e.javaClass.simpleName
                 }
@@ -575,11 +630,9 @@ fun HomeScreen(
 
         /** 执行同步（拉取）方向，并把需要决策的情况记录到弹窗状态 */
         val runPull: () -> Unit = {
-            coroutineScope.launch {
+        HomeSyncState.scope.launch {
                 try {
-                isOperating = true
-                operatingDone = 0
-                operatingTotal = 0
+HomeSyncState.beginOperation()
                 val tasksToSync = if (isSyncAllMode) taskList else listOfNotNull(currentTask)
                 for ((index, taskItem) in tasksToSync.withIndex()) {
                     val targetLocalDir = File(taskItem.localUri)
@@ -614,19 +667,14 @@ fun HomeScreen(
                         logText = progress.error?.let {
                             msgPullFailedFmt.format(taskItem.id, it) // 任务 %1$s 同步失败: %2$s
                         } ?: progress.statusText
-                        operatingDone = progress.transferredCount
-                        operatingTotal = progress.totalCount
+                        HomeSyncState.updateProgress(progress.transferredCount, progress.totalCount)
                     }
                     if (pendingConflicts.isNotEmpty() || rebuildChoiceTask != null || remoteDeletedTask != null || remoteAddedTask != null || remoteModifiedTask != null) break
                 }
                 refreshTrigger++
-                isOperating = false
-                operatingDone = 0
-                operatingTotal = 0
+                HomeSyncState.endOperation()
                 } catch (e: Exception) {
-                    isOperating = false
-                    operatingDone = 0
-                    operatingTotal = 0
+                HomeSyncState.endOperation(failed = true)
                     operatingText = ""
                     logText = e.message ?: e.javaClass.simpleName
                 }
@@ -641,16 +689,14 @@ fun HomeScreen(
          * 不需要再切回独立按钮。
          */
         val runSmartSync: () -> Unit = {
-            coroutineScope.launch {
+        HomeSyncState.scope.launch {
                 try {
                 val taskItem = currentTask
                 if (taskItem == null) {
                     logText = msgNoRules
                     return@launch
                 }
-                isOperating = true
-                operatingDone = 0
-                operatingTotal = 0
+HomeSyncState.beginOperation()
                 val (taskServer, taskShare) = serverForTask(taskItem)
                 logText = msgScanningRemote
                 val inspection = SyncInspector.inspect(
@@ -663,9 +709,7 @@ fun HomeScreen(
                     allowManifestRebuild = true,
                     onProgress = { text -> logText = text }
                 )
-                isOperating = false
-                operatingDone = 0
-                operatingTotal = 0
+                HomeSyncState.endOperation()
 
                 if (inspection == null) {
                     // 远端扫描失败，无法判断方向
@@ -697,9 +741,7 @@ fun HomeScreen(
                     else -> logText = msgFullySynced
                 }
                 } catch (e: Exception) {
-                    isOperating = false
-                    operatingDone = 0
-                    operatingTotal = 0
+                HomeSyncState.endOperation(failed = true)
                     operatingText = ""
                     logText = e.message ?: e.javaClass.simpleName
                 }
@@ -800,7 +842,7 @@ fun HomeScreen(
         ) {
             Box(modifier = Modifier.padding(12.dp)) {
                 Text(
-                    text = logText,
+                    text = displayedLogText,
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurface
                 )
@@ -828,8 +870,14 @@ fun HomeScreen(
                         )
                     }
                 } else {
+                    // 任务多时列表会超出屏幕：用独立的滚动状态让弹窗内容可以上下滑动。
+                    // 高度限制在最大值以内：少于最大值时自动收缩，超过则内部滚动。
+                    val taskManageScrollState = rememberScrollState()
                     Column(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 420.dp)
+                            .verticalScroll(taskManageScrollState),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         // 全选所有任务
@@ -844,7 +892,8 @@ fun HomeScreen(
                             shape = MaterialTheme.shapes.small,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable {
+                                // 同步进行中锁定切换
+                                .clickable(enabled = !isOperating) {
                                     onActiveTaskSelected(TASK_SYNC_ALL_ID)
                                     showTaskManageDialog = false
                                 }
@@ -875,7 +924,9 @@ fun HomeScreen(
                                     shape = MaterialTheme.shapes.small,
                                     modifier = Modifier
                                         .fillMaxWidth()
+                                        // 同步进行中锁定切换 / 长按菜单
                                         .combinedClickable(
+                                            enabled = !isOperating,
                                             onClick = {
                                                 onActiveTaskSelected(taskUniqueKey(task))
                                                 showTaskManageDialog = false
@@ -1109,11 +1160,9 @@ fun HomeScreen(
                 Row {
                     TextButton(
                         onClick = {
-                            coroutineScope.launch {
+                        HomeSyncState.scope.launch {
                                 try {
-                                isOperating = true
-                                operatingDone = 0
-                                operatingTotal = 0
+HomeSyncState.beginOperation()
                                 operatingText = msgOpKeepRemote
                                 val (taskServer, taskShare) = serverForTask(task)
                                 syncController.resolveConflict(
@@ -1128,8 +1177,7 @@ fun HomeScreen(
                                     logText = progress.error
                                         ?: progress.statusText
                                     progress.statusText.takeIf { it.isNotBlank() }?.let { operatingText = it }
-                                    operatingDone = progress.transferredCount
-                                    operatingTotal = progress.totalCount
+                                    HomeSyncState.updateProgress(progress.transferredCount, progress.totalCount)
                                 }
                                 val remain = pendingConflicts.drop(1)
                                 pendingConflicts = remain
@@ -1137,14 +1185,10 @@ fun HomeScreen(
                                     conflictTask = null
                                     refreshTrigger++
                                 }
-                                isOperating = false
-                                operatingDone = 0
-                                operatingTotal = 0
+                                HomeSyncState.endOperation()
                                 operatingText = ""
                                 } catch (e: Exception) {
-                                    isOperating = false
-                                    operatingDone = 0
-                                    operatingTotal = 0
+                                HomeSyncState.endOperation(failed = true)
                                     operatingText = ""
                                     logText = e.message ?: e.javaClass.simpleName
                                 }
@@ -1156,11 +1200,9 @@ fun HomeScreen(
                     }
                     TextButton(
                         onClick = {
-                            coroutineScope.launch {
+                        HomeSyncState.scope.launch {
                                 try {
-                                isOperating = true
-                                operatingDone = 0
-                                operatingTotal = 0
+HomeSyncState.beginOperation()
                                 operatingText = msgOpKeepLocal
                                 val (taskServer, taskShare) = serverForTask(task)
                                 syncController.resolveConflict(
@@ -1175,8 +1217,7 @@ fun HomeScreen(
                                     logText = progress.error
                                         ?: progress.statusText
                                     progress.statusText.takeIf { it.isNotBlank() }?.let { operatingText = it }
-                                    operatingDone = progress.transferredCount
-                                    operatingTotal = progress.totalCount
+                                    HomeSyncState.updateProgress(progress.transferredCount, progress.totalCount)
                                 }
                                 val remain = pendingConflicts.drop(1)
                                 pendingConflicts = remain
@@ -1184,14 +1225,10 @@ fun HomeScreen(
                                     conflictTask = null
                                     refreshTrigger++
                                 }
-                                isOperating = false
-                                operatingDone = 0
-                                operatingTotal = 0
+                                HomeSyncState.endOperation()
                                 operatingText = ""
                                 } catch (e: Exception) {
-                                    isOperating = false
-                                    operatingDone = 0
-                                    operatingTotal = 0
+                                HomeSyncState.endOperation(failed = true)
                                     operatingText = ""
                                     logText = e.message ?: e.javaClass.simpleName
                                 }
@@ -1265,11 +1302,9 @@ fun HomeScreen(
             confirmButton = {
                 TextButton(
                     onClick = {
-                        coroutineScope.launch {
+                    HomeSyncState.scope.launch {
                             try {
-                            isOperating = true
-                            operatingDone = 0
-                            operatingTotal = 0
+HomeSyncState.beginOperation()
                             operatingText = msgOpApplyDelete
                             val (taskServer, taskShare) = serverForTask(task)
                             syncController.resolveRemoteDeleted(
@@ -1283,20 +1318,15 @@ fun HomeScreen(
                             ).collect { progress ->
                                 logText = progress.error ?: progress.statusText
                                 progress.statusText.takeIf { it.isNotBlank() }?.let { operatingText = it }
-                                operatingDone = progress.transferredCount
-                                operatingTotal = progress.totalCount
+                                HomeSyncState.updateProgress(progress.transferredCount, progress.totalCount)
                             }
                             remoteDeletedTask = null
                             remoteDeletedList = emptyList()
                             refreshTrigger++
-                            isOperating = false
-                            operatingDone = 0
-                            operatingTotal = 0
+                            HomeSyncState.endOperation()
                             operatingText = ""
                             } catch (e: Exception) {
-                                isOperating = false
-                                operatingDone = 0
-                                operatingTotal = 0
+                            HomeSyncState.endOperation(failed = true)
                                 operatingText = ""
                                 logText = e.message ?: e.javaClass.simpleName
                             }
@@ -1311,11 +1341,9 @@ fun HomeScreen(
                 Row {
                     TextButton(
                         onClick = {
-                            coroutineScope.launch {
+                        HomeSyncState.scope.launch {
                                 try {
-                                isOperating = true
-                                operatingDone = 0
-                                operatingTotal = 0
+HomeSyncState.beginOperation()
                                 operatingText = msgOpRestore
                                 val (taskServer, taskShare) = serverForTask(task)
                                 syncController.resolveRemoteDeleted(
@@ -1329,20 +1357,15 @@ fun HomeScreen(
                                 ).collect { progress ->
                                     logText = progress.error ?: progress.statusText
                                     progress.statusText.takeIf { it.isNotBlank() }?.let { operatingText = it }
-                                    operatingDone = progress.transferredCount
-                                    operatingTotal = progress.totalCount
+                                    HomeSyncState.updateProgress(progress.transferredCount, progress.totalCount)
                                 }
                                 remoteDeletedTask = null
                                 remoteDeletedList = emptyList()
                                 refreshTrigger++
-                                isOperating = false
-                                operatingDone = 0
-                                operatingTotal = 0
+                                HomeSyncState.endOperation()
                                 operatingText = ""
                                 } catch (e: Exception) {
-                                    isOperating = false
-                                    operatingDone = 0
-                                    operatingTotal = 0
+                                HomeSyncState.endOperation(failed = true)
                                     operatingText = ""
                                     logText = e.message ?: e.javaClass.simpleName
                                 }
@@ -1413,11 +1436,9 @@ fun HomeScreen(
                     // 顺序：同步到本地 → 删除远端文件 → 取消
                     TextButton(
                         onClick = {
-                            coroutineScope.launch {
+                        HomeSyncState.scope.launch {
                                 try {
-                                isOperating = true
-                                operatingDone = 0
-                                operatingTotal = 0
+HomeSyncState.beginOperation()
                                 operatingText = msgOpSyncToLocal
                                 val (taskServer, taskShare) = serverForTask(task)
                                 syncController.resolveRemoteAddedOutside(
@@ -1431,20 +1452,15 @@ fun HomeScreen(
                                 ).collect { progress ->
                                     logText = progress.error ?: progress.statusText
                                     progress.statusText.takeIf { it.isNotBlank() }?.let { operatingText = it }
-                                    operatingDone = progress.transferredCount
-                                    operatingTotal = progress.totalCount
+                                    HomeSyncState.updateProgress(progress.transferredCount, progress.totalCount)
                                 }
                                 remoteAddedTask = null
                                 remoteAddedList = emptyList()
                                 refreshTrigger++
-                                isOperating = false
-                                operatingDone = 0
-                                operatingTotal = 0
+                                HomeSyncState.endOperation()
                                 operatingText = ""
                                 } catch (e: Exception) {
-                                    isOperating = false
-                                    operatingDone = 0
-                                    operatingTotal = 0
+                                HomeSyncState.endOperation(failed = true)
                                     operatingText = ""
                                     logText = e.message ?: e.javaClass.simpleName
                                 }
@@ -1456,11 +1472,9 @@ fun HomeScreen(
                     }
                     TextButton(
                         onClick = {
-                            coroutineScope.launch {
+                        HomeSyncState.scope.launch {
                                 try {
-                                isOperating = true
-                                operatingDone = 0
-                                operatingTotal = 0
+HomeSyncState.beginOperation()
                                 operatingText = msgOpDeleteRemote
                                 val (taskServer, taskShare) = serverForTask(task)
                                 syncController.resolveRemoteAddedOutside(
@@ -1474,20 +1488,15 @@ fun HomeScreen(
                                 ).collect { progress ->
                                     logText = progress.error ?: progress.statusText
                                     progress.statusText.takeIf { it.isNotBlank() }?.let { operatingText = it }
-                                    operatingDone = progress.transferredCount
-                                    operatingTotal = progress.totalCount
+                                    HomeSyncState.updateProgress(progress.transferredCount, progress.totalCount)
                                 }
                                 remoteAddedTask = null
                                 remoteAddedList = emptyList()
                                 refreshTrigger++
-                                isOperating = false
-                                operatingDone = 0
-                                operatingTotal = 0
+                                HomeSyncState.endOperation()
                                 operatingText = ""
                                 } catch (e: Exception) {
-                                    isOperating = false
-                                    operatingDone = 0
-                                    operatingTotal = 0
+                                HomeSyncState.endOperation(failed = true)
                                     operatingText = ""
                                     logText = e.message ?: e.javaClass.simpleName
                                 }
@@ -1523,11 +1532,9 @@ fun HomeScreen(
     // 两个选项都直接复用「以哪边为准的整侧覆盖」（forceRebuild），
     // 与「选择基准版本」弹窗动作一致，避免再写一套合并逻辑。
     val runForceRebuild: (SyncTask, Boolean, (() -> Unit)?) -> Unit = { task, preferLocal, onFinished ->
-        coroutineScope.launch {
+    HomeSyncState.scope.launch {
             try {
-            isOperating = true
-            operatingDone = 0
-            operatingTotal = 0
+HomeSyncState.beginOperation()
             operatingText = if (preferLocal) msgOpRebuildLocal else msgOpRebuildRemote
             val localDir = File(task.localUri)
             localDir.mkdirs()
@@ -1544,8 +1551,7 @@ fun HomeScreen(
             ).collect { progress ->
                 logText = progress.error ?: progress.statusText
                 progress.statusText.takeIf { it.isNotBlank() }?.let { operatingText = it }
-                operatingDone = progress.transferredCount
-                operatingTotal = progress.totalCount
+                HomeSyncState.updateProgress(progress.transferredCount, progress.totalCount)
                 if (progress.error != null) rebuildFailed = true
                 if (progress.isCompleted) rebuildCompleted = true
             }
@@ -1554,9 +1560,7 @@ fun HomeScreen(
             rebuildIsConcurrent = false
             pendingConcurrentConfirm = null
             refreshTrigger++
-            isOperating = false
-            operatingDone = 0
-            operatingTotal = 0
+            HomeSyncState.endOperation()
             operatingText = ""
             onFinished?.invoke()
             // 结果提示气泡：失败（含未完成）→ 修复失败，成功 → 修复成功
@@ -1568,9 +1572,7 @@ fun HomeScreen(
                 showFastToast(msgRepairToastSuccess)
             }
             } catch (e: Exception) {
-                isOperating = false
-                operatingDone = 0
-                operatingTotal = 0
+            HomeSyncState.endOperation(failed = true)
                 operatingText = ""
                 logText = e.message ?: e.javaClass.simpleName
                 // 出异常时也要收尾：否则修复弹窗 / 基准选择弹窗会一直开着

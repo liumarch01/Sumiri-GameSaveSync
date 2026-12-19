@@ -112,15 +112,32 @@ object SyncNotifications {
     /**
      * 进行中通知。
      *
-     * 按你的要求，进度文案只显示固定的「正在同步…」，不显示 (当前/总数) 进度。
+     * 文案保持固定的「正在同步…」，不显示 (当前/总数) 文字；
+     * 进度通过进度条体现：
+     *  - [total] > 0：[done]/[total] 已知，显示**确定进度条**
+     *  - [total] == 0：仍在扫描 / 对比阶段，显示**不确定进度条**
+     *
      * @param subtitle 可选副标题（例如「同步任务名：xxx」），为空时不显示
+     * @param done 已完成的传输数量（total > 0 时有效）
+     * @param total 需要传输的总数量；0 表示总量未知
      */
-    fun buildProgress(context: Context, subtitle: String?): Notification {
+    fun buildProgress(
+        context: Context,
+        subtitle: String?,
+        done: Int = 0,
+        total: Int = 0
+    ): Notification {
         val localized = LocalizedContext.wrap(context)
         return baseBuilder(context, localized, CHANNEL_PROGRESS)
             .setContentTitle(localized.getString(R.string.notif_title_running)) // 正在同步存档…
             .apply {
                 subtitle?.takeIf { it.isNotBlank() }?.let { setContentText(it) }
+                if (total > 0) {
+                    setProgress(total, done.coerceIn(0, total), false)
+                } else {
+                    // 不确定进度：indeterminate
+                    setProgress(0, 0, true)
+                }
             }
             .setOngoing(true)
             .setOnlyAlertOnce(true)

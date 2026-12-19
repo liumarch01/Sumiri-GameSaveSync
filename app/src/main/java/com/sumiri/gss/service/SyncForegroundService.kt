@@ -171,7 +171,14 @@ class SyncForegroundService : Service() {
             val result = engine.run(
                 context = applicationContext,
                 task = task,
-                onProgress = { }
+                onProgress = { },
+                onProgressDetail = { p ->
+                    SyncNotificationPoster.showProgress(
+                        this@SyncForegroundService,
+                        done = p.transferredCount,
+                        total = p.totalCount
+                    )
+                }
             )
             lastResult = result
             if (result !is AutoSyncTaskResult.Finished) break

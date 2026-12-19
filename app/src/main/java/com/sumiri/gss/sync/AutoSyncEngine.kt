@@ -75,11 +75,14 @@ class AutoSyncEngine(
      * 执行一次快捷同步。
      *
      * @param onProgress 进度回调，参数为说明性文本（扫描阶段来自远端扫描进度）
+     * @param onProgressDetail 完整进度回调（含 transferredCount / totalCount），用于通知里的进度条。
+     *        total > 0 表示已知总量的传输阶段（显示确定进度条）；total == 0 表示仍在扫描/对比（显示不确定进度条）
      */
     suspend fun run(
         context: Context,
         task: SyncTask,
-        onProgress: (String) -> Unit
+        onProgress: (String) -> Unit,
+        onProgressDetail: ((SyncProgress) -> Unit)? = null
     ): AutoSyncTaskResult = withContext(Dispatchers.IO) {
         // 旧数据可能因 Gson 反序列化导致 protocol 为 null（见 AGENTS.md 第三节第 4 条）
         @Suppress("USELESS_ELVIS")
@@ -145,6 +148,7 @@ class AutoSyncEngine(
             localChanges > 0 -> collectDirection(
                 task = task,
                 onProgress = onProgress,
+                onProgressDetail = onProgressDetail,
                 flow = { controller.pushToSmb(context, task, server, shareName, localDir) }
             )
 
@@ -152,6 +156,7 @@ class AutoSyncEngine(
             remoteChanges > 0 -> collectDirection(
                 task = task,
                 onProgress = onProgress,
+                onProgressDetail = onProgressDetail,
                 flow = { controller.pullFromSmb(context, task, server, shareName, localDir) }
             )
 
@@ -172,6 +177,7 @@ class AutoSyncEngine(
     private suspend fun collectDirection(
         task: SyncTask,
         onProgress: (String) -> Unit,
+        onProgressDetail: ((SyncProgress) -> Unit)?,
         flow: () -> Flow<SyncProgress>
     ): AutoSyncTaskResult {
         var lastText = ""
@@ -180,6 +186,8 @@ class AutoSyncEngine(
         try {
             flow().collect { p ->
                 if (outcome != null) return@collect // 已有结论，忽略后续事件
+                // 把完整进度（含数量）交给调用方（通知里用来自绘进度条）
+                onProgressDetail?.invoke(p)
                 if (p.statusText.isNotBlank()) {
                     lastText = p.statusText
                     onProgress(p.statusText)

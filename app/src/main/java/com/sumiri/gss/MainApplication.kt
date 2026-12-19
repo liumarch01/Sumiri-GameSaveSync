@@ -2,6 +2,7 @@ package com.sumiri.gss
 
 import android.app.Application
 import androidx.annotation.Keep
+import com.sumiri.gss.service.HomeSyncState
 import com.sumiri.gss.service.SyncNotifications
 
 class MainApplication : Application() {
@@ -10,6 +11,8 @@ class MainApplication : Application() {
         super.onCreate()
         // 快捷同步的通知通道：通道创建后重要性无法再修改，必须在首次使用前建好
         SyncNotifications.createChannels(this)
+        // 主页同步的运行状态需要应用 Context 才能在后台时更新通知
+        HomeSyncState.init(this)
     }
 
     /**
