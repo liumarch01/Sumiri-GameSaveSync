@@ -9,13 +9,24 @@ android {
     buildToolsVersion = "35.0.0"
 
     defaultConfig {
-        applicationId = "com.sumiri.gss"
+        applicationId = "com.sumiri.gss"//[.beta]
         minSdk = 26
         targetSdk = 35
-        versionCode = 20261219
-        versionName = "1.1.0"
+        versionCode = 20261222
+        versionName = "1.1.1"//[(测试版)]
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
+
+    splits {
+        abi {
+            //开启ABI分包
+            isEnable = true
+            reset()
+            include("arm64-v8a")//[,"armeabi-v7a","x86_64","x86"]
+            //胖包
+            isUniversalApk = false
+        }
     }
 
     signingConfigs {

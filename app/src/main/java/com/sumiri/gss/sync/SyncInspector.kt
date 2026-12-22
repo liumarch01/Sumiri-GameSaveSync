@@ -6,6 +6,7 @@ import com.sumiri.gss.data.model.Manifest
 import com.sumiri.gss.data.model.RemoteServer
 import com.sumiri.gss.data.model.SyncTask
 import com.sumiri.gss.data.remote.StorageClientFactory
+import com.sumiri.gss.util.AndroidDataPathUtil
 import java.io.File
 
 /**
@@ -47,7 +48,21 @@ data class TaskInspection(
      * 为 true 时不能逐文件合并，必须整体选边（以本地为准 / 以远端为准），
      * 否则会产生两台设备都没做过的「混合档」。
      */
-    val hasConcurrentChanges: Boolean = false
+    val hasConcurrentChanges: Boolean = false,
+
+    /**
+     * 本地目录不存在（例如被改名 / 移走 / 删除）。
+     *
+     * 这种情况下绝不能把本地当成「删光了所有文件」——那会让用户一点同步就把远端全删了。
+     * 需要用户去检查映射路径。
+     */
+    val localDirMissing: Boolean = false,
+
+    /**
+     * 检测阶段已经构建好的远端状态，供紧接着的推送/同步复用，避免重复扫描与重复下载校验 MD5。
+     * 不会参与 equals/hashCode 的语义比较（仅作数据附带传递）。
+     */
+    val remoteState: RemoteManifestState? = null
 ) {
     /** 是否存在必须由用户到应用内决策的情况 */
     val needsUserDecision: Boolean
@@ -56,7 +71,8 @@ data class TaskInspection(
             remoteDeleted > 0 ||
             remoteAddedOutside > 0 ||
             remoteModifiedOutside > 0 ||
-            hasConcurrentChanges
+            hasConcurrentChanges ||
+            localDirMissing
 
     /** 本地需要推送 */
     val hasLocalChanges: Boolean get() = localChanges > 0
@@ -89,7 +105,25 @@ object SyncInspector {
         allowManifestRebuild: Boolean,
         onProgress: (String) -> Unit = {}
     ): TaskInspection? {
-        val localDir = File(task.localUri)
+        // Android 11+ 访问 /Android/data 用带零宽字符的路径（幂等，非受限目录原样返回）
+        val localDir = AndroidDataPathUtil.toAccessibleFile(File(task.localUri))
+        // 本地目录不存在（被改名 / 移走 / 删除）：绝不能当成「本地删光了所有文件」，
+        // 否则 3-Way 会给出大量「本地删除」，用户一点同步就会把远端删光。
+        // 直接返回「本地目录缺失」，交给用户去检查映射路径。
+        if (!localDir.exists() || !localDir.isDirectory) {
+            return TaskInspection(
+                taskName = task.id,
+                localChanges = 0,
+                remoteChanges = 0,
+                conflicts = 0,
+                needsBaseRebuildChoice = false,
+                remoteDeleted = 0,
+                remoteAddedOutside = 0,
+                remoteManifestRebuilt = false,
+                remoteManifestLost = false,
+                localDirMissing = true
+            )
+        }
         val baseManifest = controller.loadBaseManifest(context, task.id, task.protocol)
         val localManifest = LocalFileEngine.generateManifest(task.id, localDir)
 
@@ -150,7 +184,8 @@ object SyncInspector {
                     remoteDeleted = 0,
                     remoteAddedOutside = 0,
                     remoteManifestRebuilt = true,
-                    remoteManifestLost = false
+                    remoteManifestLost = false,
+                    remoteState = remoteState
                 )
             }
         }
@@ -168,7 +203,8 @@ object SyncInspector {
             remoteModifiedOutside = diff3Way.remoteModifiedOutsideApp.size,
             remoteManifestRebuilt = false,
             remoteManifestLost = diff3Way.remoteManifestMissing,
-            hasConcurrentChanges = diff3Way.hasConcurrentChanges
+            hasConcurrentChanges = diff3Way.hasConcurrentChanges,
+            remoteState = remoteState
         )
     }
 }

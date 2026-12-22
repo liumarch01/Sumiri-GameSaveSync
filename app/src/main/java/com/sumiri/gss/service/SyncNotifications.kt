@@ -246,6 +246,10 @@ object SyncNotifications {
                 SkipReason.SCAN_FAILED ->
                     // 校验阶段扫描远端失败，无法得出该推送还是该同步的结论
                     R.string.notif_title_failed to res.getString(R.string.notif_body_scan_failed)
+                SkipReason.LOCAL_DIR_MISSING ->
+                    // 本地目录不存在（被改名 / 移走 / 删除），不执行同步，提示用户检查映射路径
+                    R.string.notif_title_attend to
+                        res.getString(R.string.notif_body_attend, res.getString(R.string.notif_body_local_dir_missing))
             }
         }
     }

@@ -136,6 +136,7 @@
     <string name="remote_deleted_apply_delete">同步删除</string>
     <string name="remote_deleted_restore">重新上传</string>
     <string name="tip_remote_deleted">远端已删除 %1$d 个文件，建议执行【同步】</string>
+    <string name="tip_local_dir_missing">本地目录不存在，请检查映射的本地路径是否被改名或删除</string> <!-- zh-new -->
     <!-- 来源未知的远端文件弹窗（绕过 App 加入的文件） -->
     <string name="remote_added_dialog_title">远端存在未知来源文件</string>
     <string name="remote_added_dialog_message">以下文件在远端存在，但不是通过本应用添加的（可能是在电脑上手动拷入）？请选择如何处理：</string>
@@ -320,6 +321,7 @@
     <string name="notif_body_busy">已有同步正在进行，请稍后再试</string>
     <string name="notif_body_no_mapping">当前没有同步映射，请先打开 GameSS 添加映射</string>
     <string name="notif_body_scan_failed">无法读取远端文件，请检查网络与服务器配置后重试</string>
+    <string name="notif_body_local_dir_missing">本地目录不存在，请检查映射的本地路径是否被改名或删除</string> <!-- zh-new -->
 </resources>
     <!--
     ========== GameSS 中文字符串表（默认语言）==========

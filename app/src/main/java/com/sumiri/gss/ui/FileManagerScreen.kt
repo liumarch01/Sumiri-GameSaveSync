@@ -63,6 +63,7 @@ import com.sumiri.gss.data.model.RemoteServer
 import com.sumiri.gss.data.model.SyncTask
 import com.sumiri.gss.data.remote.StorageClient
 import com.sumiri.gss.data.remote.StorageClientFactory
+import com.sumiri.gss.util.AndroidDataPathUtil
 import com.sumiri.gss.util.FileOpener
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -178,7 +179,8 @@ fun FileManagerScreen(
     val localFiles = remember(currentLocalDir, hasStoragePermission, showHiddenFiles, refreshCounter) {
         if (!hasStoragePermission) emptyList()
         else {
-            currentLocalDir.listFiles()
+            // Android 11+ 访问 /Android/data 时用零宽字符路径（见 AndroidDataPathUtil）
+            AndroidDataPathUtil.toAccessibleFile(currentLocalDir).listFiles()
                 ?.filter { file -> showHiddenFiles || !isHiddenFile(file.name) }
                 ?.sortedWith(compareBy({ !it.isDirectory }, { it.name.lowercase() }))
                 ?.map { file ->
@@ -285,7 +287,7 @@ fun FileManagerScreen(
                     // 导致滚动位置意外重置。
                     val pathScroll = rememberScrollState()
                     // 当前显示哪条路径，用于路径变化后自动滚到末尾
-                    val shownPath = if (activePane == 0) currentLocalDir.absolutePath else currentRemotePath
+                    val shownPath = if (activePane == 0) AndroidDataPathUtil.stripZeroWidth(currentLocalDir.absolutePath) else currentRemotePath
                     LaunchedEffect(shownPath) {
                         // 等一帧拿到最新的 maxValue 再滚，否则首次进入时 maxValue 还是 0
                         withFrameNanos { }
@@ -307,7 +309,7 @@ fun FileManagerScreen(
                         // 路径完整显示、可横向滑动；默认停在末尾（最外层文件夹在左，当前文件夹在右），
                         // 向左拖动可回看前面的层级
                         Text(
-                            text = stringResource(R.string.fm_local_path_prefix) + currentLocalDir.absolutePath, // 本地路径: 
+                            text = stringResource(R.string.fm_local_path_prefix) + AndroidDataPathUtil.stripZeroWidth(currentLocalDir.absolutePath), // 本地路径: 
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.primary,
                             maxLines = 1,
@@ -653,7 +655,8 @@ fun FileManagerScreen(
                                     itemForMenu = null
                                     coroutineScope.launch {
                                         showFastToast(msgCopiedToLocalFmt.format(item.name)) // 正在复制到本地: %1$s...
-                                        val targetLocalFile = File(currentLocalDir, item.name)
+                                        // Android 11+ 访问 /Android/data 用零宽字符路径
+                                        val targetLocalFile = File(AndroidDataPathUtil.toAccessibleFile(currentLocalDir), item.name)
                                         if (item.isDirectory) {
                                             // 目录：递归下载整棵子树。
                                             // 之前直接把目录路径当文件下载，服务器会返回空内容，
@@ -677,17 +680,30 @@ fun FileManagerScreen(
                                                 return@launch
                                             }
                                         } else {
-                                            targetLocalFile.outputStream().use { output ->
-                                                storageClient.downloadFile(server, shareName, item.path, output)
-                                                    .onFailure { err ->
-                                                        showFastToast(
-                                                            msgCopyFailedReasonFmt.format(
-                                                                item.name,
-                                                                err.message ?: err.javaClass.simpleName
+                                            try {
+                                                // 写文件前先确保父目录存在（与复制文件夹路径一致）
+                                                targetLocalFile.parentFile?.mkdirs()
+                                                targetLocalFile.outputStream().use { output ->
+                                                    storageClient.downloadFile(server, shareName, item.path, output)
+                                                        .onFailure { err ->
+                                                            showFastToast(
+                                                                msgCopyFailedReasonFmt.format(
+                                                                    item.name,
+                                                                    err.message ?: err.javaClass.simpleName
+                                                                )
                                                             )
-                                                        )
-                                                        return@launch
-                                                    }
+                                                            return@launch
+                                                        }
+                                                }
+                                            } catch (e: Exception) {
+                                                // 本地写入失败时不要崩溃，提示失败原因
+                                                showFastToast(
+                                                    msgCopyFailedReasonFmt.format(
+                                                        item.name,
+                                                        e.message ?: e.javaClass.simpleName
+                                                    )
+                                                )
+                                                return@launch
                                             }
                                         }
                                         showFastToast(msgCopyToLocalDoneFmt.format(item.name)) // 已成功复制到本地: %1$s
@@ -758,7 +774,8 @@ fun FileManagerScreen(
                 showNewFolderDialog = false
                 coroutineScope.launch {
                     if (activePane == 0) {
-                        File(currentLocalDir, folderName).mkdirs()
+                        // Android 11+ 访问 /Android/data 用零宽字符路径
+                        File(AndroidDataPathUtil.toAccessibleFile(currentLocalDir), folderName).mkdirs()
                     } else {
                         val remoteFolderPath = if (currentRemotePath.isEmpty()) folderName else "$currentRemotePath/$folderName"
                         storageClient.createDirectory(server, shareName, remoteFolderPath)
@@ -772,7 +789,10 @@ fun FileManagerScreen(
     // 新建 Task ID 映射弹窗
     if (showCreateTaskDialog) {
         CreateTaskDialog(
-            currentLocalPath = currentLocalDir.absolutePath,
+            // 显示用：去掉零宽字符，避免用户看到怪字符
+            currentLocalPath = AndroidDataPathUtil.stripZeroWidth(currentLocalDir.absolutePath),
+            // 保存用：保留零宽字符（Android 11+ 访问 /Android/data 需要）
+            localUri = currentLocalDir.absolutePath,
             currentRemotePath = currentRemotePath.ifBlank { "GameSS" },
             defaultTask = currentTask,
             protocol = server.protocol,
@@ -1141,6 +1161,7 @@ private fun NewFolderDialog(
 @Composable
 private fun CreateTaskDialog(
     currentLocalPath: String,
+    localUri: String,
     currentRemotePath: String,
     defaultTask: SyncTask,
     protocol: ProtocolType,
@@ -1198,7 +1219,7 @@ private fun CreateTaskDialog(
                             SyncTask(
                                 id = taskId,
                                 displayName = taskId,
-                                localUri = currentLocalPath,
+                                localUri = localUri,
                                 serverId = defaultTask.serverId,
                                 remotePath = currentRemotePath,
                                 protocol = protocol

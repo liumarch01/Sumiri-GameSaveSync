@@ -7,6 +7,7 @@ import com.sumiri.gss.data.model.ProtocolType
 import com.sumiri.gss.data.model.SyncTask
 import com.sumiri.gss.data.remote.StorageClientFactory
 import com.sumiri.gss.service.LocalizedContext
+import com.sumiri.gss.util.AndroidDataPathUtil
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -46,7 +47,10 @@ enum class SkipReason {
     CONNECTION_FAILED,
 
     /** 远端扫描失败（无法得出校验结论） */
-    SCAN_FAILED
+    SCAN_FAILED,
+
+    /** 本地目录不存在（被改名 / 移走 / 删除），不能当作「本地删光了所有文件」 */
+    LOCAL_DIR_MISSING
 }
 
 /**
@@ -103,8 +107,14 @@ class AutoSyncEngine(
         }
 
         // 与应用内一致：操作前确保本地目录存在
-        val localDir = File(task.localUri)
-        localDir.mkdirs()
+        // Android 11+ 访问 /Android/data 用带零宽字符的路径（幂等，非受限目录原样返回）
+        val localDir = AndroidDataPathUtil.toAccessibleFile(File(task.localUri))
+        // 本地目录不存在（被改名 / 移走等）时不能在这里 mkdirs：
+        // 那会创建一个空目录，随后 3-Way 会判成「本地删光了所有文件」而建议删远端。
+        // 直接当成无法执行，交给用户到应用内处理。
+        if (!localDir.exists() || !localDir.isDirectory) {
+            return@withContext AutoSyncTaskResult.Skipped(task.id, SkipReason.LOCAL_DIR_MISSING)
+        }
 
         // ① 校验（与应用内「自动检测」复用同一份逻辑）
         //    allowManifestRebuild = false：检测阶段绝不写远端，

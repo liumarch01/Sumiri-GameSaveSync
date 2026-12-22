@@ -29,8 +29,15 @@ enum class AutoCheckState { NONE, ERROR, SYNCED, INFO }
  */
 object HomeSyncState {
 
-    /** 进程级协程作用域：不随某个 Composable 的销毁而取消 */
-    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    /**
+     * 进程级协程作用域：不随某个 Composable 的销毁而取消。
+     *
+     * **必须用主线程调度器**：这里的协程体会直接写 Compose state（`pendingConflicts`、
+     * `logText`、`isOperating` 等）并调用 Toast，这些都是 UI 线程操作。
+     * 真正耗时的 IO 都在 SyncController 的 `flowOn(Dispatchers.IO)` 与
+     * LocalFileEngine 的 `withContext(Dispatchers.IO)` 里完成，主线程只做轻量收集。
+     */
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     /** 应用 Context，用于在主页不可见时更新通知；由 MainApplication 初始化 */
     @Volatile

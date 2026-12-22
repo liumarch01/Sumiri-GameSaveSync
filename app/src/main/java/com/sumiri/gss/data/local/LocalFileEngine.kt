@@ -2,6 +2,7 @@ package com.sumiri.gss.data.local
 
 import com.sumiri.gss.data.model.FileEntry
 import com.sumiri.gss.data.model.Manifest
+import com.sumiri.gss.util.AndroidDataPathUtil
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -22,10 +23,12 @@ object LocalFileEngine {
         taskId: String,
         baseDir: File
     ): Manifest = withContext(Dispatchers.IO) {
+        // Android 11+ 访问 /Android/data 用带零宽字符的路径（幂等，非受限目录原样返回）
+        val accessibleDir = AndroidDataPathUtil.toAccessibleFile(baseDir)
         val fileEntries = mutableListOf<FileEntry>()
 
-        if (baseDir.exists() && baseDir.isDirectory) {
-            traverseDirectory(baseDir, baseDir, fileEntries)
+        if (accessibleDir.exists() && accessibleDir.isDirectory) {
+            traverseDirectory(accessibleDir, accessibleDir, fileEntries)
         }
         Manifest(
             taskId = taskId,
@@ -64,6 +67,10 @@ object LocalFileEngine {
             if (file.isDirectory) {
                 traverseDirectory(rootDir, file, result)
             } else if (file.isFile) {
+                // 排除同步清单文件：它们只属于远端（记录远端 MD5 缓存），
+                // 不应该被当成普通存档同步。否则本地若存在同名文件，
+                // 上传时会覆盖远端 manifest.json，导致同步状态错乱。
+                if (isManifestFileName(file.name)) continue
                 val relativePath = rootDir.toPath().relativize(file.toPath()).toString().replace('\\', '/')
                 val size = file.length()
                 val lastModified = file.lastModified()
@@ -87,5 +94,16 @@ object LocalFileEngine {
                 )
             }
         }
+    }
+
+    /**
+     * 是否是同步清单文件（manifest.json / manifest.json.tmp）。
+     *
+     * 它们只属于远端（记录远端 MD5 缓存），不应进入本地清单同步范围。
+     * 规则与远端的排除规则保持一致（见 SmbStorageClient / WebdavStorageClient）。
+     */
+    private fun isManifestFileName(name: String): Boolean {
+        val upper = name.uppercase()
+        return upper == "MANIFEST.JSON" || upper == "MANIFEST.JSON.TMP"
     }
 }

@@ -47,6 +47,7 @@ import com.sumiri.gss.service.HomeSyncState
 import com.sumiri.gss.service.SyncNotificationPoster
 import com.sumiri.gss.ui.theme.LocalIsDarkTheme
 import com.sumiri.gss.ui.theme.smbBadgeColor
+import com.sumiri.gss.util.AndroidDataPathUtil
 import kotlinx.coroutines.launch
 import android.widget.Toast
 import kotlinx.coroutines.delay
@@ -165,15 +166,23 @@ fun HomeScreen(
     var activeToast by remember { mutableStateOf<Toast?>(null) }
 
     fun showFastToast(msg: String) {
-        activeToast?.cancel()
-        val toast = Toast.makeText(context, msg, Toast.LENGTH_SHORT)
-        activeToast = toast
-        toast.show()
-        HomeSyncState.scope.launch {
-            @Suppress("DEPRECATION") // 用 Long 毫秒版本的 delay 是为了避免额外引入 kotlin.time 依赖
-            delay(2000L)
-            if (activeToast == toast) {
-                toast.cancel()
+        // Toast 只能在主线程创建 / 显示：统一 post 到主线程执行，不依赖调用方所在线程。
+        // （HomeSyncState.scope 现在用 Main.immediate，但保留这层保护）
+        val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
+        mainHandler.post {
+            activeToast?.cancel()
+            val toast = Toast.makeText(context, msg, Toast.LENGTH_SHORT)
+            activeToast = toast
+            toast.show()
+            HomeSyncState.scope.launch {
+                @Suppress("DEPRECATION") // 用 Long 毫秒版本的 delay 是为了避免额外引入 kotlin.time 依赖
+                delay(2000L)
+                mainHandler.post {
+                    if (activeToast == toast) {
+                        toast.cancel()
+                        activeToast = null
+                    }
+                }
             }
         }
     }
@@ -294,6 +303,7 @@ fun HomeScreen(
     val msgConflictFmt = stringResource(R.string.tip_conflict_detected)          // 检测到 %1$d 个冲突文件，点击【推送】或【同步】处理
     val msgRebuildNeeded = stringResource(R.string.tip_rebuild_needed)           // 缺少同步基准，需先选择以哪边为准
     val msgRemoteDeletedFmt = stringResource(R.string.tip_remote_deleted)        // 远端已删除 %1$d 个文件，建议执行【同步】
+    val msgLocalDirMissing = stringResource(R.string.tip_local_dir_missing)      // 本地目录不存在，请检查映射的本地路径是否被改名或删除
     val msgRemoteAddedOutsideFmt = stringResource(R.string.tip_remote_added_outside) // 远端有 %1$d 个非同步添加的文件，建议执行【同步】
     val msgRemoteModifiedOutsideFmt = stringResource(R.string.tip_remote_modified_outside) // 远端有 %1$d 个文件被外部修改，请同步后确认
     val msgRemoteManifestLost = stringResource(R.string.tip_remote_manifest_lost)    // 远端清单丢失，已通过实际文件重建
@@ -362,6 +372,7 @@ fun HomeScreen(
             var needsRebuild = false
             var remoteManifestLost = false
             var remoteManifestRebuilt = false
+            var localDirMissing = false
 
             for (taskItem in tasksToCheck) {
                 // 按该任务自己的协议解析服务器（SMB / WebDAV 各自独立）
@@ -396,6 +407,8 @@ fun HomeScreen(
                 if (inspection.needsBaseRebuildChoice) needsRebuild = true
                 // 远端 manifest 丢失（但远端仍有文件）→ 需要告知用户基准已重建
                 if (inspection.remoteManifestLost) remoteManifestLost = true
+                // 本地目录不存在（被改名 / 移走等）：不能当成「本地删光了所有文件」
+                if (inspection.localDirMissing) localDirMissing = true
 
                 totalRemoteChanges += inspection.remoteChanges
                 totalLocalChanges += inspection.localChanges
@@ -405,6 +418,8 @@ fun HomeScreen(
             val hasLocalChanges = totalLocalChanges > 0
 
             autoCheckTip = when {
+                // 本地目录不存在（被改名 / 移走等）：最高优先级，提示用户检查映射路径
+                localDirMissing -> msgLocalDirMissing
                 // 冲突优先级最高：必须先解决，否则推送/同步都会中止
                 totalConflicts > 0 -> msgConflictFmt.format(totalConflicts)
                 needsRebuild -> msgRebuildNeeded
@@ -424,6 +439,7 @@ fun HomeScreen(
                 else -> msgFullySynced
             }
             autoCheckState = when {
+                localDirMissing -> AutoCheckState.ERROR
                 totalConflicts > 0 || needsRebuild -> AutoCheckState.ERROR
                 hasRemoteChanges || hasLocalChanges || totalRemoteDeleted > 0 ||
                     totalRemoteAddedOutside > 0 || totalRemoteModifiedOutside > 0 ||
@@ -490,7 +506,7 @@ fun HomeScreen(
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = stringResource(R.string.home_task_local_prefix) + currentTask.localUri, // 本地目录: 
+                            text = stringResource(R.string.home_task_local_prefix) + AndroidDataPathUtil.stripZeroWidth(currentTask.localUri), // 本地目录: 
                             style = MaterialTheme.typography.bodySmall
                         )
                         val (taskServer, taskShare) = serverForTask(currentTask)
@@ -579,8 +595,10 @@ fun HomeScreen(
 HomeSyncState.beginOperation()
                 val tasksToSync = if (isSyncAllMode) taskList else listOfNotNull(currentTask)
                 for ((index, taskItem) in tasksToSync.withIndex()) {
-                    val targetLocalDir = File(taskItem.localUri)
-                    targetLocalDir.mkdirs()
+                    // Android 11+ 访问 /Android/data 用带零宽字符的路径（幂等，非受限目录原样返回）
+                    val targetLocalDir = AndroidDataPathUtil.toAccessibleFile(File(taskItem.localUri))
+                    // 不在这里 mkdirs：本地目录不存在（被改名等）时，应由 SyncController 报错中止，
+                    // 绝不能创建空目录后被判成「本地删光了所有文件」
                     // 按该任务自己的协议解析服务器
                     val (taskServer, taskShare) = serverForTask(taskItem)
                     logText = msgPushProgressFmt.format(index + 1, tasksToSync.size, taskItem.id) // 正在推送 (%1$d/%2$d): Task %3$s...
@@ -618,9 +636,11 @@ HomeSyncState.beginOperation()
                     // 出现需要用户决策的情况时，停止后续任务
                     if (pendingConflicts.isNotEmpty() || rebuildChoiceTask != null || remoteDeletedTask != null || remoteAddedTask != null || remoteModifiedTask != null) break
                 }
+                syncController.clearPrefetchedRemoteState()
                 refreshTrigger++
                 HomeSyncState.endOperation()
                 } catch (e: Exception) {
+                syncController.clearPrefetchedRemoteState()
                 HomeSyncState.endOperation(failed = true)
                     operatingText = ""
                     logText = e.message ?: e.javaClass.simpleName
@@ -635,8 +655,10 @@ HomeSyncState.beginOperation()
 HomeSyncState.beginOperation()
                 val tasksToSync = if (isSyncAllMode) taskList else listOfNotNull(currentTask)
                 for ((index, taskItem) in tasksToSync.withIndex()) {
-                    val targetLocalDir = File(taskItem.localUri)
-                    targetLocalDir.mkdirs()
+                    // Android 11+ 访问 /Android/data 用带零宽字符的路径（幂等，非受限目录原样返回）
+                    val targetLocalDir = AndroidDataPathUtil.toAccessibleFile(File(taskItem.localUri))
+                    // 不在这里 mkdirs：本地目录不存在（被改名等）时，应由 SyncController 报错中止，
+                    // 绝不能创建空目录后被判成「本地删光了所有文件」
                     // 按该任务自己的协议解析服务器
                     val (taskServer, taskShare) = serverForTask(taskItem)
                     logText = msgPullProgressFmt.format(index + 1, tasksToSync.size, taskItem.id) // 正在拉取 (%1$d/%2$d): Task %3$s...
@@ -671,9 +693,11 @@ HomeSyncState.beginOperation()
                     }
                     if (pendingConflicts.isNotEmpty() || rebuildChoiceTask != null || remoteDeletedTask != null || remoteAddedTask != null || remoteModifiedTask != null) break
                 }
+                syncController.clearPrefetchedRemoteState()
                 refreshTrigger++
                 HomeSyncState.endOperation()
                 } catch (e: Exception) {
+                syncController.clearPrefetchedRemoteState()
                 HomeSyncState.endOperation(failed = true)
                     operatingText = ""
                     logText = e.message ?: e.javaClass.simpleName
@@ -715,6 +739,12 @@ HomeSyncState.beginOperation()
                     // 远端扫描失败，无法判断方向
                     logText = msgConnFailedFmt.format(msgUnknownReason) // 无法连接至远端存储服务: %1$s
                     return@launch
+                }
+
+                // 把检测阶段已构建好的远端状态交给控制器，供紧接着的推送/同步复用，
+                // 避免同一次智能同步里重复扫描 + 重复下载校验 MD5。
+                inspection.remoteState?.let { state ->
+                    syncController.offerPrefetchedRemoteState(taskItem, state)
                 }
 
                 // ① 需要用户决策：交给原流程触发原有的弹窗（用户选完即完成）
@@ -953,7 +983,7 @@ HomeSyncState.beginOperation()
                                             ProtocolBadge(protocol = task.protocol)
                                         }
                                         Text(
-                                            text = stringResource(R.string.home_task_local_prefix_short) + task.localUri, // 本地: 
+                                            text = stringResource(R.string.home_task_local_prefix_short) + AndroidDataPathUtil.stripZeroWidth(task.localUri), // 本地: 
                                             style = MaterialTheme.typography.bodySmall,
                                             color = if (isSelected) selectedTextColor() else Color.Unspecified
                                         )
@@ -1165,27 +1195,31 @@ HomeSyncState.beginOperation()
 HomeSyncState.beginOperation()
                                 operatingText = msgOpKeepRemote
                                 val (taskServer, taskShare) = serverForTask(task)
+                                var resolveFailed = false
                                 syncController.resolveConflict(
                                     context = context,
                                     task = task,
                                     server = taskServer,
                                     shareName = taskShare,
-                                    localDir = File(task.localUri),
+                                    localDir = AndroidDataPathUtil.toAccessibleFile(File(task.localUri)),
                                     conflict = conflict,
                                     keepLocal = false
                                 ).collect { progress ->
+                                    if (progress.error != null) resolveFailed = true
                                     logText = progress.error
                                         ?: progress.statusText
                                     progress.statusText.takeIf { it.isNotBlank() }?.let { operatingText = it }
                                     HomeSyncState.updateProgress(progress.transferredCount, progress.totalCount)
                                 }
-                                val remain = pendingConflicts.drop(1)
-                                pendingConflicts = remain
-                                if (remain.isEmpty()) {
-                                    conflictTask = null
-                                    refreshTrigger++
+                                if (!resolveFailed) {
+                                    val remain = pendingConflicts.drop(1)
+                                    pendingConflicts = remain
+                                    if (remain.isEmpty()) {
+                                        conflictTask = null
+                                        refreshTrigger++
+                                    }
                                 }
-                                HomeSyncState.endOperation()
+                                HomeSyncState.endOperation(failed = resolveFailed)
                                 operatingText = ""
                                 } catch (e: Exception) {
                                 HomeSyncState.endOperation(failed = true)
@@ -1205,27 +1239,31 @@ HomeSyncState.beginOperation()
 HomeSyncState.beginOperation()
                                 operatingText = msgOpKeepLocal
                                 val (taskServer, taskShare) = serverForTask(task)
+                                var resolveFailed = false
                                 syncController.resolveConflict(
                                     context = context,
                                     task = task,
                                     server = taskServer,
                                     shareName = taskShare,
-                                    localDir = File(task.localUri),
+                                    localDir = AndroidDataPathUtil.toAccessibleFile(File(task.localUri)),
                                     conflict = conflict,
                                     keepLocal = true
                                 ).collect { progress ->
+                                    if (progress.error != null) resolveFailed = true
                                     logText = progress.error
                                         ?: progress.statusText
                                     progress.statusText.takeIf { it.isNotBlank() }?.let { operatingText = it }
                                     HomeSyncState.updateProgress(progress.transferredCount, progress.totalCount)
                                 }
-                                val remain = pendingConflicts.drop(1)
-                                pendingConflicts = remain
-                                if (remain.isEmpty()) {
-                                    conflictTask = null
-                                    refreshTrigger++
+                                if (!resolveFailed) {
+                                    val remain = pendingConflicts.drop(1)
+                                    pendingConflicts = remain
+                                    if (remain.isEmpty()) {
+                                        conflictTask = null
+                                        refreshTrigger++
+                                    }
                                 }
-                                HomeSyncState.endOperation()
+                                HomeSyncState.endOperation(failed = resolveFailed)
                                 operatingText = ""
                                 } catch (e: Exception) {
                                 HomeSyncState.endOperation(failed = true)
@@ -1307,23 +1345,27 @@ HomeSyncState.beginOperation()
 HomeSyncState.beginOperation()
                             operatingText = msgOpApplyDelete
                             val (taskServer, taskShare) = serverForTask(task)
+                            var resolveFailed = false
                             syncController.resolveRemoteDeleted(
                                 context = context,
                                 task = task,
                                 server = taskServer,
                                 shareName = taskShare,
-                                localDir = File(task.localUri),
+                                localDir = AndroidDataPathUtil.toAccessibleFile(File(task.localUri)),
                                 deletedFiles = remoteDeletedList,
                                 applyDelete = true
                             ).collect { progress ->
+                                if (progress.error != null) resolveFailed = true
                                 logText = progress.error ?: progress.statusText
                                 progress.statusText.takeIf { it.isNotBlank() }?.let { operatingText = it }
                                 HomeSyncState.updateProgress(progress.transferredCount, progress.totalCount)
                             }
-                            remoteDeletedTask = null
-                            remoteDeletedList = emptyList()
-                            refreshTrigger++
-                            HomeSyncState.endOperation()
+                            if (!resolveFailed) {
+                                remoteDeletedTask = null
+                                remoteDeletedList = emptyList()
+                                refreshTrigger++
+                            }
+                            HomeSyncState.endOperation(failed = resolveFailed)
                             operatingText = ""
                             } catch (e: Exception) {
                             HomeSyncState.endOperation(failed = true)
@@ -1346,23 +1388,27 @@ HomeSyncState.beginOperation()
 HomeSyncState.beginOperation()
                                 operatingText = msgOpRestore
                                 val (taskServer, taskShare) = serverForTask(task)
+                                var resolveFailed = false
                                 syncController.resolveRemoteDeleted(
                                     context = context,
                                     task = task,
                                     server = taskServer,
                                     shareName = taskShare,
-                                    localDir = File(task.localUri),
+                                    localDir = AndroidDataPathUtil.toAccessibleFile(File(task.localUri)),
                                     deletedFiles = remoteDeletedList,
                                     applyDelete = false
                                 ).collect { progress ->
+                                    if (progress.error != null) resolveFailed = true
                                     logText = progress.error ?: progress.statusText
                                     progress.statusText.takeIf { it.isNotBlank() }?.let { operatingText = it }
                                     HomeSyncState.updateProgress(progress.transferredCount, progress.totalCount)
                                 }
-                                remoteDeletedTask = null
-                                remoteDeletedList = emptyList()
-                                refreshTrigger++
-                                HomeSyncState.endOperation()
+                                if (!resolveFailed) {
+                                    remoteDeletedTask = null
+                                    remoteDeletedList = emptyList()
+                                    refreshTrigger++
+                                }
+                                HomeSyncState.endOperation(failed = resolveFailed)
                                 operatingText = ""
                                 } catch (e: Exception) {
                                 HomeSyncState.endOperation(failed = true)
@@ -1441,23 +1487,28 @@ HomeSyncState.beginOperation()
 HomeSyncState.beginOperation()
                                 operatingText = msgOpSyncToLocal
                                 val (taskServer, taskShare) = serverForTask(task)
+                                var resolveFailed = false
                                 syncController.resolveRemoteAddedOutside(
                                     context = context,
                                     task = task,
                                     server = taskServer,
                                     shareName = taskShare,
-                                    localDir = File(task.localUri),
+                                    localDir = AndroidDataPathUtil.toAccessibleFile(File(task.localUri)),
                                     files = remoteAddedList,
                                     action = RemoteAddedAction.SYNC
                                 ).collect { progress ->
+                                    if (progress.error != null) resolveFailed = true
                                     logText = progress.error ?: progress.statusText
                                     progress.statusText.takeIf { it.isNotBlank() }?.let { operatingText = it }
                                     HomeSyncState.updateProgress(progress.transferredCount, progress.totalCount)
                                 }
-                                remoteAddedTask = null
-                                remoteAddedList = emptyList()
-                                refreshTrigger++
-                                HomeSyncState.endOperation()
+                                // 失败时保留弹窗，避免下载/写入失败却看起来像已完成而没有提示
+                                if (!resolveFailed) {
+                                    remoteAddedTask = null
+                                    remoteAddedList = emptyList()
+                                    refreshTrigger++
+                                }
+                                HomeSyncState.endOperation(failed = resolveFailed)
                                 operatingText = ""
                                 } catch (e: Exception) {
                                 HomeSyncState.endOperation(failed = true)
@@ -1477,23 +1528,27 @@ HomeSyncState.beginOperation()
 HomeSyncState.beginOperation()
                                 operatingText = msgOpDeleteRemote
                                 val (taskServer, taskShare) = serverForTask(task)
+                                var resolveFailed = false
                                 syncController.resolveRemoteAddedOutside(
                                     context = context,
                                     task = task,
                                     server = taskServer,
                                     shareName = taskShare,
-                                    localDir = File(task.localUri),
+                                    localDir = AndroidDataPathUtil.toAccessibleFile(File(task.localUri)),
                                     files = remoteAddedList,
                                     action = RemoteAddedAction.DELETE_REMOTE
                                 ).collect { progress ->
+                                    if (progress.error != null) resolveFailed = true
                                     logText = progress.error ?: progress.statusText
                                     progress.statusText.takeIf { it.isNotBlank() }?.let { operatingText = it }
                                     HomeSyncState.updateProgress(progress.transferredCount, progress.totalCount)
                                 }
-                                remoteAddedTask = null
-                                remoteAddedList = emptyList()
-                                refreshTrigger++
-                                HomeSyncState.endOperation()
+                                if (!resolveFailed) {
+                                    remoteAddedTask = null
+                                    remoteAddedList = emptyList()
+                                    refreshTrigger++
+                                }
+                                HomeSyncState.endOperation(failed = resolveFailed)
                                 operatingText = ""
                                 } catch (e: Exception) {
                                 HomeSyncState.endOperation(failed = true)
@@ -1536,8 +1591,10 @@ HomeSyncState.beginOperation()
             try {
 HomeSyncState.beginOperation()
             operatingText = if (preferLocal) msgOpRebuildLocal else msgOpRebuildRemote
-            val localDir = File(task.localUri)
-            localDir.mkdirs()
+            val localDir = AndroidDataPathUtil.toAccessibleFile(File(task.localUri))
+            // 以远端为准（恢复场景）允许自动创建本地目录；
+            // 以本地为准时必须要求目录已存在，否则会被当作「本地删光了全部文件」而删光远端。
+            if (!preferLocal) localDir.mkdirs()
             val (taskServer, taskShare) = serverForTask(task)
             var rebuildFailed = false
             var rebuildCompleted = false
