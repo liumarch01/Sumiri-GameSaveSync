@@ -10,7 +10,7 @@ android {
 
     defaultConfig {
         applicationId = "com.sumiri.gss"//[.beta]
-        minSdk = 26
+        minSdk = 23
         targetSdk = 35
         versionCode = 20261222
         versionName = "1.1.1"//[(测试版)]
@@ -23,25 +23,28 @@ android {
             //开启ABI分包
             isEnable = true
             reset()
-            include("arm64-v8a")//[,"armeabi-v7a","x86_64","x86"]
+            include()//["arm64-v8a","armeabi-v7a","x86","x86_64"]
             //胖包
-            isUniversalApk = false
+            isUniversalApk = true //false
         }
     }
 
     signingConfigs {
         getByName("debug") {
-            isV1SigningEnabled = true
-            isV2SigningEnabled = true
+            enableV1Signing = true
+            enableV2Signing = true
         }
     }
 
     buildTypes {
         release {
-            signingConfig = signingConfigs.getByName("debug")
-            optimization {
-                enable = false
-            }
+            signingConfig = signingConfigs.getByName("debug") //Studio打包用的不是这个
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro"
+            )
         }
     }
     compileOptions {
@@ -49,6 +52,9 @@ android {
         targetCompatibility = JavaVersion.VERSION_11
     }
     packaging {
+        jniLibs {
+            useLegacyPackaging = false
+        }
         resources {
             excludes += setOf(
                 "META-INF/DEPENDENCIES",
