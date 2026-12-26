@@ -1,5 +1,6 @@
 package com.sumiri.gss.ui
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -7,7 +8,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.CloudUpload
@@ -15,6 +15,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.MoreVert//Menu
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SettingsBackupRestore
 import androidx.compose.material3.*
@@ -458,18 +459,19 @@ fun HomeScreen(
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         // 当前任务卡片
-        ElevatedCard(
+        Card(
             modifier = Modifier
                 .fillMaxWidth()
                 .clickable { showTaskManageDialog = true },
-            colors = CardDefaults.elevatedCardColors(
+            colors = CardDefaults.cardColors(
                 containerColor = MaterialTheme.colorScheme.surface
-            )
+            ),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.2f)),
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(16.dp),
+                    .padding(top = 16.dp, bottom = 16.dp, start = 16.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -522,9 +524,10 @@ fun HomeScreen(
                     }
                 }
                 Icon(
-                    Icons.AutoMirrored.Filled.List,
+                    imageVector = Icons.Default.MoreVert,//Menu
                     contentDescription = stringResource(R.string.home_switch_task), // 切换任务
-                    tint = MaterialTheme.colorScheme.primary
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(start = 1.dp, end = 6.dp)
                 )
             }
         }
@@ -537,10 +540,10 @@ fun HomeScreen(
                 color = if (isError) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.surface,
                 // shape 与 ElevatedCard 一致（CardDefaults.shape = shapes.medium），否则阴影轮廓不一样
                 shape = MaterialTheme.shapes.medium,
-                // 只设 shadowElevation：ElevatedCard 内部只传 shadowElevation，不传 tonalElevation。
-                // 设了 tonalElevation 会给表面叠一层色调，浅色模式下能看出和 ElevatedCard 不一样。
-                shadowElevation = 1.dp,
-                modifier = Modifier.fillMaxWidth()
+                // 只设 shadowElevation：ElevatedCard 内部只传 shadowElevation，不传 tonalElevation,设了 tonalElevation 会给表面叠一层色调，浅色模式下能看出和 ElevatedCard 不一样
+                //shadowElevation = 1.dp,//旧阴影
+                modifier = Modifier.fillMaxWidth(),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.2f)),
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
@@ -573,7 +576,7 @@ fun HomeScreen(
                     ) {
                         Icon(
                             imageVector = Icons.Default.Refresh,
-                            contentDescription = stringResource(R.string.home_refresh_status) // 重新检测状态
+                            contentDescription = stringResource(R.string.home_refresh_status), // 重新检测状态
                         )
                     }
                 }
@@ -795,6 +798,7 @@ HomeSyncState.beginOperation()
                 Button(
                     onClick = runPush,
                     enabled = !isOperating && isSmbAvailable && taskList.isNotEmpty(),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.1f)),
                     modifier = Modifier
                         .weight(1f)
                         .height(56.dp)
@@ -816,6 +820,7 @@ HomeSyncState.beginOperation()
                 Button(
                     onClick = runPull,
                     enabled = !isOperating && isSmbAvailable && taskList.isNotEmpty(),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.1f)),
                     modifier = Modifier
                         .weight(1f)
                         .height(56.dp)
@@ -838,6 +843,7 @@ HomeSyncState.beginOperation()
             Button(
                 onClick = runSmartSync,
                 enabled = !isOperating && isSmbAvailable && taskList.isNotEmpty(),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.1f)),
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(56.dp)
@@ -866,9 +872,9 @@ HomeSyncState.beginOperation()
             // 与「同步任务管理器」卡片同色（surface），保持一致
             color = MaterialTheme.colorScheme.surface,
             shape = MaterialTheme.shapes.medium,
-            // 只设 shadowElevation：ElevatedCard 内部只传 shadowElevation，不传 tonalElevation。
-            // 设了 tonalElevation 会给表面叠一层色调，浅色模式下能看出和 ElevatedCard 不一样。
-            shadowElevation = 1.dp
+            // 只设 shadowElevation：ElevatedCard 内部只传 shadowElevation，不传 tonalElevation,设了 tonalElevation 会给表面叠一层色调，浅色模式下能看出和 ElevatedCard 不一样
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.2f)),
+            //shadowElevation = 1.dp,//旧阴影，现在改为描边
         ) {
             Box(modifier = Modifier.padding(12.dp)) {
                 Text(
@@ -908,7 +914,7 @@ HomeSyncState.beginOperation()
                             .fillMaxWidth()
                             .heightIn(max = 420.dp)
                             .verticalScroll(taskManageScrollState),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         // 全选所有任务
                         // 未选中时与任务卡片同用 surfaceContainerLowest，
@@ -920,6 +926,7 @@ HomeSyncState.beginOperation()
                                 MaterialTheme.colorScheme.surfaceContainerLowest
                             },
                             shape = MaterialTheme.shapes.small,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.2f)),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 // 同步进行中锁定切换
@@ -952,6 +959,7 @@ HomeSyncState.beginOperation()
                                         MaterialTheme.colorScheme.surfaceContainerLowest
                                     },
                                     shape = MaterialTheme.shapes.small,
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.2f)),
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         // 同步进行中锁定切换 / 长按菜单

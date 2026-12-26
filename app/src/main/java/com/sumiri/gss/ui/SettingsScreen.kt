@@ -1,5 +1,6 @@
 package com.sumiri.gss.ui
 
+import androidx.compose.foundation.BorderStroke
 import android.content.Intent
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -18,6 +19,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
@@ -138,9 +140,17 @@ fun SettingsScreen(
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.primary
             )
-            Spacer(modifier = Modifier.width(6.dp))
-            Text(
-                text = stringResource(R.string.settings_switch_protocol_hint), // (点击切换协议)
+            Spacer(modifier = Modifier.width(2.dp))
+
+            Icon(
+                imageVector = Icons.Default.ArrowDropDown,
+                contentDescription = stringResource(R.string.settings_switch_protocol_hint), //切换协议图标
+                tint = MaterialTheme.colorScheme.primary
+            )
+
+            Text(//有注释也看不懂何意味的代码之小三角后面的空白占位
+                text = ("  "),//棍母？
+                //text = stringResource(R.string.settings_switch_protocol_hint), // (切换协议)
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -339,7 +349,7 @@ fun SettingsScreen(
             )
         }
 
-        OutlinedButton(
+        Button(//Outlined
             onClick = {
                 coroutineScope.launch {
                     isTesting = true
@@ -383,7 +393,8 @@ fun SettingsScreen(
                 }
             },
             enabled = !isTesting,
-            modifier = Modifier.fillMaxWidth()
+            modifier = Modifier.fillMaxWidth(),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.1f)),
         ) {
             Text( // 测试中... / 测试连接
                 stringResource(if (isTesting) R.string.settings_testing else R.string.settings_test_connection)
@@ -401,7 +412,10 @@ fun SettingsScreen(
 
         HorizontalDivider()
 
-        Text(stringResource(R.string.settings_general), style = MaterialTheme.typography.titleMedium) // 常规设置
+        Text(stringResource(R.string.settings_general),
+            style = MaterialTheme.typography.titleMedium,
+            modifier = Modifier.padding(top = 6.dp, start = 6.dp),
+        ) // 常规设置
 
         ListItem(
             headlineContent = { Text(stringResource(R.string.settings_show_hidden_title)) }, // 显示隐藏文件
@@ -626,7 +640,8 @@ fun SettingsScreen(
                         Surface(
                             color = MaterialTheme.colorScheme.surfaceVariant,
                             shape = MaterialTheme.shapes.small,
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier.fillMaxWidth(),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.1f)),
                         ) {
                             Text(
                                 text = stringResource(R.string.settings_checking_update), // 正在查询 GitHub Releases...
@@ -639,7 +654,8 @@ fun SettingsScreen(
                             Surface(
                                 color = MaterialTheme.colorScheme.surfaceVariant,
                                 shape = MaterialTheme.shapes.small,
-                                modifier = Modifier.fillMaxWidth()
+                                modifier = Modifier.fillMaxWidth(),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.2f)),
                             ) {
                                 when (status) {
                                     is UpdateStatus.NewVersion -> {
@@ -649,7 +665,10 @@ fun SettingsScreen(
                                             style = MaterialTheme.typography.bodyMedium,
                                             modifier = Modifier
                                                 .clickable {
-                                                    val intent = Intent(Intent.ACTION_VIEW, status.url.toUri())
+                                                    val intent = Intent(
+                                                        Intent.ACTION_VIEW,
+                                                        status.url.toUri()
+                                                    )
                                                     context.startActivity(intent)
                                                 }
                                                 .padding(8.dp)
@@ -685,7 +704,8 @@ fun SettingsScreen(
                             }
                         },
                         enabled = !isCheckingUpdate,
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier.fillMaxWidth(),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.1f)),
                     ) {
                         Text(stringResource(R.string.settings_check_update)) // 检查更新
                     }
