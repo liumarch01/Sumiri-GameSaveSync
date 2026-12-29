@@ -1,5 +1,6 @@
 package com.sumiri.gss.ui
 
+import android.widget.Button
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
@@ -16,6 +17,7 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.MoreVert//Menu
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SettingsBackupRestore
 import androidx.compose.material3.*
@@ -31,6 +33,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
 import com.sumiri.gss.R
 import com.sumiri.gss.data.local.PreferencesManager
 import com.sumiri.gss.data.model.FileEntry
@@ -888,171 +891,190 @@ HomeSyncState.beginOperation()
 
     // 任务管理与选择弹窗
     if (showTaskManageDialog) {
-        AlertDialog(
-            onDismissRequest = { showTaskManageDialog = false },
-            title = { Text(stringResource(R.string.home_task_manage_title)) }, // 映射任务管理
-            text = {
-                if (taskList.isEmpty()) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 24.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = stringResource(R.string.home_task_manage_empty), // 当前无任何规则，请先在‘文件管理’中添加映射
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                } else {
-                    // 任务多时列表会超出屏幕：用独立的滚动状态让弹窗内容可以上下滑动。
-                    // 高度限制在最大值以内：少于最大值时自动收缩，超过则内部滚动。
-                    val taskManageScrollState = rememberScrollState()
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 420.dp)
-                            .verticalScroll(taskManageScrollState),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        // 全选所有任务
-                        // 未选中时与任务卡片同用 surfaceContainerLowest，
-                        // 比对话框底色略深（深色模式下略亮），列表项能清晰区分开
-                        Surface(
-                            color = if (isSyncAllMode) {
-                                MaterialTheme.colorScheme.secondary
-                            } else {
-                                MaterialTheme.colorScheme.surfaceContainerLowest
-                            },
-                            shape = MaterialTheme.shapes.small,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.2f)),
+        Dialog(onDismissRequest = { showTaskManageDialog = false }) {
+            Surface(
+                shape = MaterialTheme.shapes.extraLarge,
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 24.dp, bottom = 12.dp)
+                ) {
+                    Text(
+                        text = stringResource(R.string.home_task_manage_title), // 映射任务管理
+                        style = MaterialTheme.typography.headlineSmall,
+                        modifier = Modifier.padding(bottom = 16.dp)
+                    )
+
+                    if (taskList.isEmpty()) {
+                        Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                // 同步进行中锁定切换
-                                .clickable(enabled = !isOperating) {
-                                    onActiveTaskSelected(TASK_SYNC_ALL_ID)
-                                    showTaskManageDialog = false
-                                }
+                                .padding(vertical = 24.dp),
+                            contentAlignment = Alignment.Center
                         ) {
                             Text(
-                                text = stringResource(R.string.home_task_select_all, taskList.size), // 全选所有任务 (%1$d 个)
-                                modifier = Modifier.padding(12.dp),
+                                text = stringResource(R.string.home_task_manage_empty), // 当前无任何规则，请先在‘文件管理’中添加映射
                                 style = MaterialTheme.typography.bodyMedium,
-                                // 选中态底色是 secondary（偏亮），文字用对比色才看得清
-                                color = if (isSyncAllMode) selectedTextColor() else Color.Unspecified
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-
-                        HorizontalDivider()
-
-                        taskList.forEach { task ->
-                            val isSelected = !isSyncAllMode && taskUniqueKey(task) == currentTask?.let { taskUniqueKey(it) }
-                            Box(modifier = Modifier.fillMaxWidth()) {
-                                Surface(
-                                    // 未选中：surfaceContainerLowest，
-                                    // 比对话框底色略深（深色模式下略亮），让每张任务卡片有清晰边界。
-                                    // 选中：secondary（次色）高亮。
-                                    color = if (isSelected) {
-                                        MaterialTheme.colorScheme.secondary
-                                    } else {
-                                        MaterialTheme.colorScheme.surfaceContainerLowest
-                                    },
-                                    shape = MaterialTheme.shapes.small,
-                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.2f)),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        // 同步进行中锁定切换 / 长按菜单
-                                        .combinedClickable(
-                                            enabled = !isOperating,
-                                            onClick = {
-                                                onActiveTaskSelected(taskUniqueKey(task))
-                                                showTaskManageDialog = false
-                                            },
-                                            onLongClick = {
-                                                taskForMenu = task
-                                            }
-                                        )
-                                ) {
-                                    Column(modifier = Modifier.padding(12.dp)) {
-                                        // 任务名 + 协议标签：同名任务可能分别属于 SMB 与 WebDAV，
-                                        // 必须让用户一眼看出这条是哪个协议，避免选错。
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            Text(
-                                                text = stringResource(R.string.home_task_rule_name_prefix) + task.id, // 规则名称: 
-                                                style = MaterialTheme.typography.titleSmall,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                                // 选中态底色是 secondary（偏亮），文字用对比色才看得清
-                                                color = if (isSelected) selectedTextColor() else Color.Unspecified,
-                                                modifier = Modifier.weight(1f, fill = false)
-                                            )
-                                            Spacer(modifier = Modifier.width(8.dp))
-                                            ProtocolBadge(protocol = task.protocol)
-                                        }
-                                        Text(
-                                            text = stringResource(R.string.home_task_local_prefix_short) + AndroidDataPathUtil.stripZeroWidth(task.localUri), // 本地: 
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = if (isSelected) selectedTextColor() else Color.Unspecified
-                                        )
-                                        Text(
-                                            text = stringResource(R.string.home_task_remote_prefix_short) + task.remotePath, // 远端: 
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = if (isSelected) selectedTextColor() else Color.Unspecified
-                                        )
+                    } else {
+                        // 任务多时列表会超出屏幕：用独立的滚动状态让弹窗内容可以上下滑动。
+                        // 高度限制在最大值以内：少于最大值时自动收缩，超过则内部滚动。
+                        val taskManageScrollState = rememberScrollState()
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 420.dp)
+                                .verticalScroll(taskManageScrollState),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            // 全选所有任务
+                            // 未选中时与任务卡片同用 surfaceContainerLowest，
+                            // 比对话框底色略深（深色模式下略亮），列表项能清晰区分开
+                            Surface(
+                                color = if (isSyncAllMode) {
+                                    MaterialTheme.colorScheme.secondary
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceContainerLowest
+                                },
+                                shape = MaterialTheme.shapes.small,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.2f)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    // 同步进行中锁定切换
+                                    .clickable(enabled = !isOperating) {
+                                        onActiveTaskSelected(TASK_SYNC_ALL_ID)
+                                        showTaskManageDialog = false
                                     }
-                                }
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.home_task_select_all, taskList.size), // 全选所有任务 (%1$d 个)
+                                    modifier = Modifier.padding(12.dp),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    // 选中态底色是 secondary（偏亮），文字用对比色才看得清
+                                    color = if (isSyncAllMode) selectedTextColor() else Color.Unspecified
+                                )
+                            }
 
-                                // 靠右紧贴任务卡片右侧的长按浮动菜单
-                                Box(
-                                    modifier = Modifier
-                                        .align(Alignment.CenterEnd)
-                                        .padding(end = 4.dp)
-                                ) {
-                                    DropdownMenu(
-                                        expanded = (taskForMenu?.let { taskUniqueKey(it) } == taskUniqueKey(task)),
-                                        onDismissRequest = { taskForMenu = null }
+                            HorizontalDivider()
+
+                            taskList.forEach { task ->
+                                val isSelected = !isSyncAllMode && taskUniqueKey(task) == currentTask?.let { taskUniqueKey(it) }
+                                Box(modifier = Modifier.fillMaxWidth()) {
+                                    Surface(
+                                        // 未选中：surfaceContainerLowest，
+                                        // 比对话框底色略深（深色模式下略亮），让每张任务卡片有清晰边界。
+                                        // 选中：secondary（次色）高亮。
+                                        color = if (isSelected) {
+                                            MaterialTheme.colorScheme.secondary
+                                        } else {
+                                            MaterialTheme.colorScheme.surfaceContainerLowest
+                                        },
+                                        shape = MaterialTheme.shapes.small,
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.2f)),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            // 同步进行中锁定切换 / 长按菜单
+                                            .combinedClickable(
+                                                enabled = !isOperating,
+                                                onClick = {
+                                                    onActiveTaskSelected(taskUniqueKey(task))
+                                                    showTaskManageDialog = false
+                                                },
+                                                onLongClick = {
+                                                    taskForMenu = task
+                                                }
+                                            )
                                     ) {
-                                        // 修复本地存档：用远端存档整体覆盖本地（本地坏了时用）
-                                        DropdownMenuItem(
-                                            text = { Text(stringResource(R.string.home_task_menu_repair)) }, // 修复本地存档
-                                            leadingIcon = { Icon(Icons.Default.SettingsBackupRestore, contentDescription = null) },
-                                            onClick = {
-                                                showRepairLocalDialog = true
-                                            }
-                                        )
-                                        DropdownMenuItem(
-                                            text = { Text(stringResource(R.string.home_task_menu_rename)) }, // 修改映射名称
-                                            leadingIcon = { Icon(Icons.Default.Edit, contentDescription = null) },
-                                            onClick = {
-                                                showRenameTaskDialog = true
-                                            }
-                                        )
-                                        DropdownMenuItem(
-                                            text = {
+                                        Column(modifier = Modifier.padding(12.dp)) {
+                                            // 任务名 + 协议标签：同名任务可能分别属于 SMB 与 WebDAV，
+                                            // 必须让用户一眼看出这条是哪个协议，避免选错。
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
                                                 Text(
-                                                    text = stringResource(R.string.home_task_menu_delete), // 删除映射规则
-                                                    color = MaterialTheme.colorScheme.error
+                                                    text = stringResource(R.string.home_task_rule_name_prefix) + task.id, // 规则名称: 
+                                                    style = MaterialTheme.typography.titleSmall,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    // 选中态底色是 secondary（偏亮），文字用对比色才看得清
+                                                    color = if (isSelected) selectedTextColor() else Color.Unspecified,
+                                                    modifier = Modifier.weight(1f, fill = false)
                                                 )
-                                            },
-                                            leadingIcon = { Icon(Icons.Default.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
-                                            onClick = {
-                                                showDeleteConfirmDialog = true
+                                                Spacer(modifier = Modifier.width(8.dp))
+                                                ProtocolBadge(protocol = task.protocol)
                                             }
-                                        )
+                                            Text(
+                                                text = stringResource(R.string.home_task_local_prefix_short) + AndroidDataPathUtil.stripZeroWidth(task.localUri), // 本地: 
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = if (isSelected) selectedTextColor() else Color.Unspecified
+                                            )
+                                            Text(
+                                                text = stringResource(R.string.home_task_remote_prefix_short) + task.remotePath, // 远端: 
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = if (isSelected) selectedTextColor() else Color.Unspecified
+                                            )
+                                        }
+                                    }
+
+                                    // 靠右紧贴任务卡片右侧的长按浮动菜单
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.CenterEnd)
+                                            .padding(end = 4.dp)
+                                    ) {
+                                        DropdownMenu(
+                                            expanded = (taskForMenu?.let { taskUniqueKey(it) } == taskUniqueKey(task)),
+                                            onDismissRequest = { taskForMenu = null }
+                                        ) {
+                                            // 修复本地存档：用远端存档整体覆盖本地（本地坏了时用）
+                                            DropdownMenuItem(
+                                                text = { Text(stringResource(R.string.home_task_menu_repair)) }, // 修复本地存档
+                                                leadingIcon = { Icon(Icons.Default.SettingsBackupRestore, contentDescription = null) },
+                                                onClick = {
+                                                    showRepairLocalDialog = true
+                                                }
+                                            )
+                                            DropdownMenuItem(
+                                                text = { Text(stringResource(R.string.home_task_menu_rename)) }, // 修改映射名称
+                                                leadingIcon = { Icon(Icons.Default.Edit, contentDescription = null) },
+                                                onClick = {
+                                                    showRenameTaskDialog = true
+                                                }
+                                            )
+                                            DropdownMenuItem(
+                                                text = {
+                                                    Text(
+                                                        text = stringResource(R.string.home_task_menu_delete), // 删除映射规则
+                                                        color = MaterialTheme.colorScheme.error
+                                                    )
+                                                },
+                                                leadingIcon = { Icon(Icons.Default.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
+                                                onClick = {
+                                                    showDeleteConfirmDialog = true
+                                                }
+                                            )
+                                        }
                                     }
                                 }
                             }
                         }
                     }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showTaskManageDialog = false }) {
-                    Text(stringResource(R.string.common_close)) // 关闭
+
+                    // 底部按钮：完全贴合底部内边距，弹窗高度自动收缩
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 8.dp),
+                        horizontalArrangement = Arrangement.End
+                    ) {
+                        TextButton(onClick = { showTaskManageDialog = false }) {
+                            Text(stringResource(R.string.common_close)) // 关闭
+                        }
+                    }
                 }
             }
-        )
+        }
     }
 
     // 重命名 Task ID 弹窗
