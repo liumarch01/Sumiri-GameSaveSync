@@ -2,6 +2,7 @@ package com.sumiri.gss.ui
 
 import android.app.Activity
 import android.os.Environment
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Column
@@ -26,9 +27,13 @@ import androidx.core.os.LocaleListCompat
 import com.sumiri.gss.R
 import com.sumiri.gss.data.local.PreferencesManager
 import com.sumiri.gss.data.model.ProtocolType
+import com.sumiri.gss.data.model.RemoteServer
 import com.sumiri.gss.data.model.SyncTask
 import com.sumiri.gss.sync.SyncController
 import com.sumiri.gss.ui.theme.GameSSTheme
+import com.sumiri.gss.util.MappingConflict
+import com.sumiri.gss.util.TaskMappingReference
+import com.sumiri.gss.util.TaskMappingValidator
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -38,6 +43,14 @@ fun MainScreen(
 ) {
     val baseContext = LocalContext.current
     val prefsManager = remember { PreferencesManager(baseContext) }
+    fun showFastToast(message: String) {
+        Toast.makeText(baseContext, message, Toast.LENGTH_SHORT).show()
+    }
+    fun mappingReferenceOf(task: SyncTask, protocol: ProtocolType): TaskMappingReference =
+        task.mappingReference(protocol) {
+            val (server, share) = prefsManager.loadServerFor(protocol)
+            server to share
+        }
 
     // 语言切换依赖 Activity 重建 + AppCompatDelegate.setApplicationLocales，
     // stringResource 会自动跟随新 Locale，无需手动创建本地化 Context
@@ -78,12 +91,16 @@ fun MainScreen(
     }
     var currentServer by remember(browsingProtocol) { mutableStateOf(loadedServer) }
     var shareName by remember(browsingProtocol) { mutableStateOf(loadedShare) }
+    val msgDuplicateTaskName = stringResource(R.string.home_rename_task_duplicate) // 已存在重名任务
+    val msgDuplicateTaskPath = stringResource(R.string.home_rename_task_duplicate_path) // 已存在相同任务
 
     // 加载隐藏文件显示设置
     var showHiddenFiles by remember { mutableStateOf(prefsManager.getShowHiddenFiles()) }
 
     // 是否使用独立的【推送】【同步】按钮（false = 主页显示「智能同步」）
     var useExplicitActionButtons by remember { mutableStateOf(prefsManager.getUseExplicitActionButtons()) }
+    var webdavConcurrentTransfer by remember { mutableStateOf(prefsManager.getWebdavConcurrentTransfer()) }
+    var webdavConcurrentLimit by remember { mutableStateOf(prefsManager.getWebdavConcurrentLimit()) }
 
     // 加载 Task ID 任务映射列表与当前激活 ID（取消默认规则，未添加时为空列表）
     val defaultLocalPath = remember { Environment.getExternalStorageDirectory().absolutePath }
@@ -215,6 +232,8 @@ fun MainScreen(
                     taskList = taskList,
                     activeTaskId = activeTaskId,
                     useExplicitActionButtons = useExplicitActionButtons,
+                    webdavConcurrentTransfer = webdavConcurrentTransfer,
+                    webdavConcurrentLimit = webdavConcurrentLimit,
                     onActiveTaskSelected = { newTaskId ->
                         activeTaskId = newTaskId
                         prefsManager.saveActiveTaskId(newTaskId)
@@ -233,27 +252,37 @@ fun MainScreen(
                         }
                     },
                     onTaskRenamed = { targetTask, newTaskId ->
-                        // 改名要连带迁移 base 快照文件，否则新名字找不到旧基准，
-                        // 会被误判为「基准丢失」并弹出以哪边为准的询问。
-                        renameSyncController.renameBaseManifest(
-                            context = baseContext,
-                            oldTaskId = targetTask.id,
-                            newTaskId = newTaskId,
-                            protocol = targetTask.protocol
-                        )
-                        val updated = taskList.map {
-                            if (it.id == targetTask.id && it.protocol == targetTask.protocol) {
-                                it.copy(id = newTaskId, displayName = newTaskId)
-                            } else {
-                                it
+                        val conflict = synchronized(renameSyncController) {
+                            val newId = newTaskId.trim()
+                            val protocol = targetTask.protocol ?: ProtocolType.SMB
+                            val original = mappingReferenceOf(targetTask, protocol)
+                            val existing = prefsManager.peekTaskList(defaultLocalPath)
+                                .map { mappingReferenceOf(it, protocol) }
+                            val conflict = TaskMappingValidator.checkRename(
+                                existing, original, newId, original.serverAddress, original.shareName
+                            )
+                            if (conflict == null && newId.isNotBlank()) {
+                                val updated = prefsManager.renameTask(targetTask, newId)
+                                // 确认能够保存任务，才迁移快照；拒绝时不移动或删除旧 name 的基准。
+                                renameSyncController.renameBaseManifest(
+                                    context = baseContext,
+                                    oldTaskId = targetTask.id,
+                                    newTaskId = newId,
+                                    protocol = protocol
+                                )
+                                taskList = updated
+                                if (activeTaskId == taskUniqueKey(targetTask)) {
+                                    activeTaskId = taskUniqueKey(targetTask.copy(id = newId))
+                                    prefsManager.saveActiveTaskId(activeTaskId)
+                                }
                             }
+                            conflict
                         }
-                        taskList = updated
-                        prefsManager.saveTaskList(updated)
-                        if (activeTaskId == taskUniqueKey(targetTask)) {
-                            val newKey = taskUniqueKey(targetTask.copy(id = newTaskId))
-                            activeTaskId = newKey
-                            prefsManager.saveActiveTaskId(newKey)
+                        if (conflict != null) {
+                            showFastToast(
+                                if (conflict == MappingConflict.DUPLICATE_NAME) msgDuplicateTaskName
+                                else msgDuplicateTaskPath
+                            )
                         }
                     },
                     modifier = Modifier.padding(innerPadding)
@@ -282,12 +311,25 @@ fun MainScreen(
                         currentRemotePath = fmCurrentRemotePath,
                         onRemotePathChange = { fmCurrentRemotePath = it },
                         onTaskCreated = { newTask ->
+                            val candidate = newTask.copy(id = newTask.id.trim(), displayName = newTask.id.trim())
+                            val protocol = candidate.protocol ?: ProtocolType.SMB
+                            val current = prefsManager.peekTaskList(defaultLocalPath)
+                            val conflict = if (candidate.id.isBlank()) MappingConflict.DUPLICATE_NAME else
+                                TaskMappingValidator.checkNew(
+                                    current.map { mappingReferenceOf(it, protocol) },
+                                    mappingReferenceOf(candidate, protocol)
+                                )
+                            if (conflict != null) {
+                                showFastToast(
+                                    if (conflict == MappingConflict.DUPLICATE_NAME) msgDuplicateTaskName
+                                    else msgDuplicateTaskPath
+                                )
+                                return@FileManagerScreen
+                            }
                             // 唯一键是「协议 + 任务名」：允许同名任务分别属于 SMB 与 WebDAV
-                            val updated = taskList.filter {
-                                !(it.id == newTask.id && it.protocol == newTask.protocol)
-                            } + newTask
+                            val updated = current + candidate
                             taskList = updated
-                            activeTaskId = taskUniqueKey(newTask)
+                            activeTaskId = taskUniqueKey(candidate)
                             prefsManager.saveTaskList(updated)
                             prefsManager.saveActiveTaskId(activeTaskId)
                             showCreateTaskDialogInTab1 = false
@@ -307,9 +349,19 @@ fun MainScreen(
                     showHiddenFiles = showHiddenFiles,
                     themeMode = themeMode,
                     useExplicitActionButtons = useExplicitActionButtons,
+                    webdavConcurrentTransfer = webdavConcurrentTransfer,
+                    webdavConcurrentLimit = webdavConcurrentLimit,
                     onUseExplicitActionButtonsChanged = { useExplicit ->
                         useExplicitActionButtons = useExplicit
                         prefsManager.setUseExplicitActionButtons(useExplicit)
+                    },
+                    onWebdavConcurrentTransferChanged = { concurrent ->
+                        webdavConcurrentTransfer = concurrent
+                        prefsManager.setWebdavConcurrentTransfer(concurrent)
+                    },
+                    onWebdavConcurrentLimitChanged = { limit ->
+                        webdavConcurrentLimit = limit
+                        prefsManager.setWebdavConcurrentLimit(limit)
                     },
                     onServerChanged = { newServer, newShare ->
                         currentServer = newServer
@@ -358,12 +410,14 @@ fun MainScreen(
                 TextButton(
                     onClick = {
                         prefsManager.clearAll()
-                        val (resetServer, resetShare) = prefsManager.loadServer()
-                        currentServer = resetServer
-                        shareName = resetShare
                         taskList = prefsManager.loadTaskList(defaultLocalPath)
                         activeTaskId = prefsManager.getActiveTaskId()
+                        val (resetAddress, resetShare) = prefsManager.loadServerFor(browsingProtocol)
+                        currentServer = resetAddress
+                        shareName = resetShare
                         showHiddenFiles = prefsManager.getShowHiddenFiles()
+                        webdavConcurrentTransfer = prefsManager.getWebdavConcurrentTransfer()
+                        webdavConcurrentLimit = prefsManager.getWebdavConcurrentLimit()
                         themeMode = prefsManager.getThemeMode()
                         currentLanguage = prefsManager.getAppLanguage()
                         showResetDialog = false
@@ -391,4 +445,20 @@ fun taskUniqueKey(task: SyncTask): String {
     @Suppress("USELESS_ELVIS")
     val proto = (task.protocol ?: ProtocolType.SMB).name
     return "$proto:${task.id}"
+}
+
+private fun SyncTask.mappingReference(
+    protocol: ProtocolType,
+    peers: () -> Pair<RemoteServer, String>
+): TaskMappingReference {
+    val (server, shareName) = peers()
+    return TaskMappingReference(
+        protocol = protocol,
+        id = id,
+        localUri = localUri,
+        remotePath = remotePath,
+        serverId = serverId ?: server.id,
+        serverAddress = server.baseUrl.trim(),
+        shareName = if (protocol == ProtocolType.WEBDAV) "" else shareName.trim().removePrefix("\\\\").substringBefore('/')
+    )
 }

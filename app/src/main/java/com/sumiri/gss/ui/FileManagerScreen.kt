@@ -47,6 +47,9 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
@@ -57,6 +60,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
 import com.sumiri.gss.R
+import com.sumiri.gss.data.local.PreferencesManager
 import com.sumiri.gss.data.model.ProtocolType
 import com.sumiri.gss.data.model.RemoteFileItem
 import com.sumiri.gss.data.model.RemoteServer
@@ -65,6 +69,9 @@ import com.sumiri.gss.data.remote.StorageClient
 import com.sumiri.gss.data.remote.StorageClientFactory
 import com.sumiri.gss.util.AndroidDataPathUtil
 import com.sumiri.gss.util.FileOpener
+import com.sumiri.gss.util.MappingConflict
+import com.sumiri.gss.util.TaskMappingReference
+import com.sumiri.gss.util.TaskMappingValidator
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -134,6 +141,8 @@ fun FileManagerScreen(
     val msgCopyFailedFmt = stringResource(R.string.fm_toast_copy_failed)                       // 复制失败: %1$s
     val msgCopyFailedReasonFmt = stringResource(R.string.fm_toast_copy_failed_reason)          // 复制失败: %1$s（%2$s）
     val msgRemoteNeedCopyFirst = stringResource(R.string.fm_toast_remote_need_copy_first)      // 远端文件需先复制到本地才能打开
+    val msgDuplicateName = stringResource(R.string.home_rename_task_duplicate) // 已存在重名任务
+    val msgDuplicatePath = stringResource(R.string.home_rename_task_duplicate_path) // 已存在相同任务
 
     // 存储权限检查与申请 launcher
     var hasStoragePermission by remember {
@@ -798,7 +807,30 @@ fun FileManagerScreen(
             protocol = server.protocol,
             onDismiss = onDismissCreateTaskDialog,
             onConfirm = { newTask ->
-                onTaskCreated(newTask)
+                val candidate = newTask.copy(id = newTask.id.trim(), displayName = newTask.id.trim())
+                val prefs = PreferencesManager(context)
+                val conflict = if (candidate.id.isBlank()) MappingConflict.DUPLICATE_NAME else {
+                    val (savedServer, savedShare) = prefs.loadServerFor(candidate.protocol)
+                    val remoteIdsMatch = candidate.serverId == savedServer.id
+                    TaskMappingValidator.checkNew(
+                        prefs.peekTaskList("").map { stored ->
+                            stored.toMappingReference(
+                                if (remoteIdsMatch && stored.serverId == candidate.serverId) server else savedServer,
+                                if (remoteIdsMatch && stored.serverId == candidate.serverId) shareName else savedShare
+                            )
+                        },
+                        candidate.toMappingReference(
+                            if (remoteIdsMatch) server else savedServer,
+                            if (remoteIdsMatch) shareName else savedShare
+                        ),
+                        serverMatches = remoteIdsMatch
+                    )
+                }
+                if (conflict != null) {
+                    showFastToast(if (conflict == MappingConflict.DUPLICATE_NAME) msgDuplicateName else msgDuplicatePath)
+                    return@CreateTaskDialog
+                }
+                onTaskCreated(candidate)
             }
         )
     }
@@ -1154,6 +1186,9 @@ private fun NewFolderDialog(
             TextButton(onClick = { onDismiss() }) {
                 Text(stringResource(R.string.common_cancel)) // 取消
             }
+        },
+        modifier = Modifier.semantics {
+            liveRegion = LiveRegionMode.Polite
         }
     )
 }
@@ -1217,8 +1252,8 @@ private fun CreateTaskDialog(
                     if (taskId.isNotBlank()) {
                         onConfirm(
                             SyncTask(
-                                id = taskId,
-                                displayName = taskId,
+                                id = taskId.trim(),
+                                displayName = taskId.trim(),
                                 localUri = localUri,
                                 serverId = defaultTask.serverId,
                                 remotePath = currentRemotePath,
@@ -1235,9 +1270,21 @@ private fun CreateTaskDialog(
             TextButton(onClick = { onDismiss() }) {
                 Text(stringResource(R.string.common_cancel)) // 取消
             }
-        }
+        },
+        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
     )
 }
+
+private fun SyncTask.toMappingReference(server: RemoteServer, shareName: String): TaskMappingReference =
+    TaskMappingReference(
+        protocol = protocol ?: ProtocolType.SMB,
+        id = id,
+        localUri = localUri,
+        remotePath = remotePath,
+        serverId = serverId ?: server.id,
+        serverAddress = server.baseUrl,
+        shareName = shareName.trim().removePrefix("\\\\").substringBefore('/')
+    )
 
 /**
  * 名字最多显示的行数。

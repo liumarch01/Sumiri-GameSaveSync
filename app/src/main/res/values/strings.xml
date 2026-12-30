@@ -63,7 +63,7 @@
     <string name="btn_push">推送</string>
     <string name="btn_sync">同步</string>
     <string name="btn_smart_sync">智能同步</string>
-    <string name="home_sync_log_title">同步实时日志：</string>
+    <string name="home_sync_log_title">实时同步日志：</string>
     <string name="log_ready">准备就绪！可在【文件管理&amp;映射】中添加更多游戏存档映射喵~</string>
     <string name="home_push_progress">正在推送 (%1$d/%2$d): Task %3$s...</string>
     <string name="home_push_failed">任务 %1$s 推送失败: %2$s</string>
@@ -94,6 +94,8 @@
     <string name="home_rename_task_title">修改任务名称</string>
     <string name="home_rename_task_label">新的任务名称</string>
     <string name="home_rename_task_confirm">确定保存</string>
+    <string name="home_rename_task_duplicate">已存在重名任务</string>
+    <string name="home_rename_task_duplicate_path">已存在相同任务</string>
     <!-- 删除映射确认弹窗 -->
     <string name="home_delete_task_title">确认删除映射</string>
     <string name="home_delete_task_message">"确定要删除映射任务【%1$s】吗？此操作无法撤销"</string>
@@ -260,7 +262,13 @@
     <string name="settings_show_hidden_desc">在文件管理器中显示系统隐藏文件</string>
     <!-- 独立操作按钮开关 -->
     <string name="settings_explicit_actions_title">使用具体操作按钮</string>
-    <string name="settings_explicit_actions_desc">显示独立的「推送」和「同步」按钮</string>
+    <string name="settings_explicit_actions_desc">使用独立「推送」和「同步」按钮</string>
+    <!-- WebDAV 并发传输（仅在 WebDAV 设置中显示） -->
+    <string name="settings_webdav_concurrent_transfer_title">WebDAV 并发传输</string>
+    <string name="settings_webdav_concurrent_transfer_desc">使用 %1$d 层并发传输 (试验版)</string> <!-- zh-new -->
+    <string name="settings_webdav_concurrent_limit_title">设置 WebDAV 并发数</string> <!-- zh-new -->
+    <string name="settings_webdav_concurrent_limit_label">单次并发数</string> <!-- zh-new -->
+    <string name="settings_webdav_concurrent_limit_error">请输入 1~64 的整数</string> <!-- zh-new -->
     <!-- 主题外观 -->
     <string name="settings_theme_title">主题外观</string>
     <string name="settings_theme_system">跟随系统</string>
@@ -342,7 +350,7 @@
              5.7 删除确认      5.8 复制提示    5.9 创建映射规则
        [6] ==========设置页（小分组按页面从上到下的顺序排列）==========
              6.1 存储协议配置（页面上部）
-             6.2 常规设置（页面下部：显示隐藏文件 → 主题外观 → 系统语言）
+             6.2 常规设置（页面下部：显示隐藏文件 → 独立操作按钮 → WebDAV 并发传输 → 主题外观 → 系统语言）
              6.3 关于
        [7] ==========快捷同步（控制中心磁贴 / 通知）==========
              7.1 控制中心磁贴   7.2 通知通道

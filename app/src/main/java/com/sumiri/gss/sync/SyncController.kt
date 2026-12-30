@@ -3,6 +3,7 @@ package com.sumiri.gss.sync
 import android.content.Context
 import com.google.gson.Gson
 import com.sumiri.gss.data.local.LocalFileEngine
+import com.sumiri.gss.data.local.PreferencesManager
 import com.sumiri.gss.data.model.FileEntry
 import com.sumiri.gss.data.model.Manifest
 import com.sumiri.gss.data.model.ProtocolType
@@ -13,10 +14,12 @@ import com.sumiri.gss.data.remote.SmbStorageClient
 import com.sumiri.gss.data.remote.StorageClient
 import com.sumiri.gss.data.remote.StorageClientFactory
 import com.sumiri.gss.util.AndroidDataPathUtil
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.takeWhile
 import java.io.File
 
 /**
@@ -192,7 +195,10 @@ class SyncController(
         task: SyncTask,
         server: RemoteServer,
         shareName: String,
-        localDir: File
+        localDir: File,
+        webdavConcurrentTransfer: Boolean = false,
+        webdavClientFactory: (() -> StorageClient)? = null,
+        webdavConcurrentLimit: Int = PreferencesManager.WEBDAV_CONCURRENT_DEFAULT
     ): Flow<SyncProgress> = flow {
         // Android 11+ 访问 /Android/data 需要带零宽字符的路径（见 AndroidDataPathUtil）。
         // 对 localDir 统一转一次，后续所有本地读写都用它；非受限目录原样返回，幂等。
@@ -393,46 +399,51 @@ class SyncController(
         }
 
         val total = filesToUpload.size + filesToDeleteRemote.size
-        var currentCount = 0
+        var deletedCount = 0
 
         // 5. 在远端删除本地已删的文件
         filesToDeleteRemote.forEach { fileEntry ->
-            currentCount++
+            deletedCount++
             emit(
                 SyncProgress(
                     currentFile = fileEntry.relativePath,
-                    transferredCount = currentCount,
+                    transferredCount = deletedCount,
                     totalCount = total,
-                    statusText = "正在远端删除旧文件 ($currentCount/$total): ${fileEntry.relativePath}"
+                    statusText = "正在远端删除旧文件 ($deletedCount/$total): ${fileEntry.relativePath}"
                 )
             )
             val remotePath = joinRemotePath(task.remotePath, fileEntry.relativePath)
             clientFor(server).deleteItem(server, shareName, remotePath, isDirectory = false)
         }
 
-        // 6. 上传新增或修改的文件
-        filesToUpload.forEach { fileEntry ->
-            currentCount++
-            emit(
-                SyncProgress(
-                    currentFile = fileEntry.relativePath,
-                    transferredCount = currentCount,
-                    totalCount = total,
-                    statusText = "正在推送 ($currentCount/$total): ${fileEntry.relativePath}"
-                )
-            )
-
-            val localFile = File(localDir, fileEntry.relativePath)
-            val remotePath = joinRemotePath(task.remotePath, fileEntry.relativePath)
-
-            localFile.inputStream().use { input ->
-                val uploadResult = clientFor(server).uploadFile(server, shareName, remotePath, input)
-                if (uploadResult.isFailure) {
-                    val err = uploadResult.exceptionOrNull()?.message ?: "上传失败"
-                    emit(SyncProgress(error = "推送文件 ${fileEntry.relativePath} 失败: $err"))
-                    return@flow
-                }
-            }
+        // 6. 上传新增或修改的文件（WebDAV 按开关选择并发或逐个，SMB 始终逐个）
+        webdavTransferBatchWithClient(
+            files = filesToUpload,
+            server = server,
+            concurrent = webdavConcurrentTransfer,
+            total = total,
+            initialCompleted = deletedCount,
+            progressText = { done, count, paths -> "正在推送 ($done/$count): $paths" },
+            failureText = { path, err -> "推送文件 $path 失败: $err" },
+            transfer = { fileEntry, client ->
+                val localFile = File(localDir, fileEntry.relativePath)
+                val remotePath = joinRemotePath(task.remotePath, fileEntry.relativePath)
+                runCatching {
+                    localFile.inputStream().use { input ->
+                        val uploadResult = client.uploadFile(server, shareName, remotePath, input)
+                        uploadResult.exceptionOrNull()?.message ?: if (uploadResult.isFailure) "上传失败" else null
+                    }
+                }.onFailure { if (it is CancellationException) throw it }.getOrElse { it.message ?: "上传失败" }
+            },
+            sharedClient = clientFor(server),
+            createTransferWorker = webdavClientFactory,
+            maxConcurrency = webdavConcurrentLimit
+        ).takeWhile { progress ->
+            // 失败事件已经由上面的 emit 送出；不更新清单和基准。
+            progress.error == null
+        }.collect { progress ->
+            deletedCount = progress.transferredCount
+            emit(progress)
         }
 
         // 7. 更新远端清单与本地 base 快照
@@ -473,7 +484,10 @@ class SyncController(
         task: SyncTask,
         server: RemoteServer,
         shareName: String,
-        localDir: File
+        localDir: File,
+        webdavConcurrentTransfer: Boolean = false,
+        webdavClientFactory: (() -> StorageClient)? = null,
+        webdavConcurrentLimit: Int = PreferencesManager.WEBDAV_CONCURRENT_DEFAULT
     ): Flow<SyncProgress> = flow {
         // Android 11+ 访问 /Android/data 用带零宽字符的路径（幂等，非受限目录原样返回）
         val localDir = AndroidDataPathUtil.toAccessibleFile(localDir)
@@ -673,17 +687,17 @@ class SyncController(
         }
 
         val total = filesToDownload.size + filesToDeleteLocal.size
-        var currentCount = 0
+        var deletedCount = 0
 
         // 5. 在本地删除远端已删的文件
         filesToDeleteLocal.forEach { fileEntry ->
-            currentCount++
+            deletedCount++
             emit(
                 SyncProgress(
                     currentFile = fileEntry.relativePath,
-                    transferredCount = currentCount,
+                    transferredCount = deletedCount,
                     totalCount = total,
-                    statusText = "正在同步删除本地文件 ($currentCount/$total): ${fileEntry.relativePath}"
+                    statusText = "正在同步删除本地文件 ($deletedCount/$total): ${fileEntry.relativePath}"
                 )
             )
             val targetFile = File(localDir, fileEntry.relativePath)
@@ -692,42 +706,44 @@ class SyncController(
             }
         }
 
-        // 6. 下载新增或修改的文件
-        filesToDownload.forEach { fileEntry ->
-            currentCount++
-            emit(
-                SyncProgress(
-                    currentFile = fileEntry.relativePath,
-                    transferredCount = currentCount,
-                    totalCount = total,
-                    statusText = "正在同步 ($currentCount/$total): ${fileEntry.relativePath}"
-                )
-            )
-
-            val localFile = File(localDir, fileEntry.relativePath)
-            localFile.parentFile?.mkdirs()
-
-            // 优先复用「校验 MD5 时已下载好」的缓存文件，避免同一个文件下载第二遍
-            val cached = remoteState.cachedFiles[fileEntry.relativePath]
-            if (cached != null && cached.exists()) {
-                try {
-                    cached.copyTo(localFile, overwrite = true)
-                } catch (e: Exception) {
-                    emit(SyncProgress(error = "写入 ${fileEntry.relativePath} 失败: ${e.message}"))
-                    return@flow
+        // 6. 下载新增或修改的文件（WebDAV 按开关选择并发或逐个，SMB 始终逐个）
+        webdavTransferBatchWithClient(
+            files = filesToDownload,
+            server = server,
+            concurrent = webdavConcurrentTransfer,
+            total = total,
+            initialCompleted = deletedCount,
+            progressText = { done, count, paths -> "正在同步 ($done/$count): $paths" },
+            failureText = { path, err -> "同步文件 $path 失败: $err" },
+            transfer = { fileEntry, client ->
+                val localFile = File(localDir, fileEntry.relativePath)
+                localFile.parentFile?.mkdirs()
+                // 优先复用「校验 MD5 时已下载好」的缓存文件，避免同一个文件下载第二遍
+                val cached = remoteState.cachedFiles[fileEntry.relativePath]
+                if (cached != null && cached.exists()) {
+                    runCatching { cached.copyTo(localFile, overwrite = true) }
+                        .onFailure { if (it is CancellationException) throw it }
+                        .exceptionOrNull()
+                        ?.let { "写入 ${fileEntry.relativePath} 失败: ${it.message}" }
+                } else {
+                    val remotePath = joinRemotePath(task.remotePath, fileEntry.relativePath)
+                    runCatching {
+                        localFile.outputStream().use { output ->
+                            val downloadResult = client.downloadFile(server, shareName, remotePath, output)
+                            downloadResult.exceptionOrNull()?.message ?: if (downloadResult.isFailure) "下载失败" else null
+                        }
+                    }.onFailure { if (it is CancellationException) throw it }.getOrElse { it.message ?: "下载失败" }
                 }
-                return@forEach
-            }
-
-            val remotePath = joinRemotePath(task.remotePath, fileEntry.relativePath)
-            localFile.outputStream().use { output ->
-                val downloadResult = clientFor(server).downloadFile(server, shareName, remotePath, output)
-                if (downloadResult.isFailure) {
-                    val err = downloadResult.exceptionOrNull()?.message ?: "下载失败"
-                    emit(SyncProgress(error = "同步文件 ${fileEntry.relativePath} 失败: $err"))
-                    return@flow
-                }
-            }
+            },
+            sharedClient = clientFor(server),
+            createTransferWorker = webdavClientFactory,
+            maxConcurrency = webdavConcurrentLimit
+        ).takeWhile { progress ->
+            // 保留失败进度，不清理缓存、更新基准或报告同步成功。
+            progress.error == null
+        }.collect { progress ->
+            deletedCount = progress.transferredCount
+            emit(progress)
         }
 
         // 7. 更新本地 Base 快照

@@ -116,7 +116,9 @@ fun HomeScreen(
     onTaskRenamed: (SyncTask, String) -> Unit,
     modifier: Modifier = Modifier,
     /** true = 显示独立的【推送】【同步】按钮；false = 显示一个「智能同步」按钮 */
-    useExplicitActionButtons: Boolean = true
+    useExplicitActionButtons: Boolean = true,
+    webdavConcurrentTransfer: Boolean = false,
+    webdavConcurrentLimit: Int = PreferencesManager.WEBDAV_CONCURRENT_DEFAULT
 ) {
     val context = LocalContext.current // 仅用于传给 SyncController / SMB 客户端，不在此读取字符串资源
     val scrollState = rememberScrollState()
@@ -608,7 +610,12 @@ HomeSyncState.beginOperation()
                     // 按该任务自己的协议解析服务器
                     val (taskServer, taskShare) = serverForTask(taskItem)
                     logText = msgPushProgressFmt.format(index + 1, tasksToSync.size, taskItem.id) // 正在推送 (%1$d/%2$d): Task %3$s...
-                    syncController.pushToSmb(context, taskItem, taskServer, taskShare, targetLocalDir).collect { progress ->
+                    syncController.pushToSmb(
+                        context, taskItem, taskServer, taskShare, targetLocalDir,
+                        webdavConcurrentTransfer = webdavConcurrentTransfer,
+                        webdavConcurrentLimit = webdavConcurrentLimit,
+                        webdavClientFactory = { StorageClientFactory.create(taskServer).forTransferWorker() }
+                    ).collect { progress ->
                         // 冲突 / 需要选择基准：记下现场，等循环结束后弹窗
                         if (progress.conflicts.isNotEmpty()) {
                             pendingConflicts = progress.conflicts
@@ -668,7 +675,12 @@ HomeSyncState.beginOperation()
                     // 按该任务自己的协议解析服务器
                     val (taskServer, taskShare) = serverForTask(taskItem)
                     logText = msgPullProgressFmt.format(index + 1, tasksToSync.size, taskItem.id) // 正在拉取 (%1$d/%2$d): Task %3$s...
-                    syncController.pullFromSmb(context, taskItem, taskServer, taskShare, targetLocalDir).collect { progress ->
+                    syncController.pullFromSmb(
+                        context, taskItem, taskServer, taskShare, targetLocalDir,
+                        webdavConcurrentTransfer = webdavConcurrentTransfer,
+                        webdavConcurrentLimit = webdavConcurrentLimit,
+                        webdavClientFactory = { StorageClientFactory.create(taskServer).forTransferWorker() }
+                    ).collect { progress ->
                         if (progress.conflicts.isNotEmpty()) {
                             pendingConflicts = progress.conflicts
                             conflictTask = taskItem
@@ -1101,7 +1113,8 @@ HomeSyncState.beginOperation()
                 TextButton(
                     onClick = {
                         if (newTaskIdInput.isNotBlank()) {
-                            onTaskRenamed(targetTask, newTaskIdInput.trim())
+                            val newName = newTaskIdInput.trim()
+                            onTaskRenamed(targetTask, newName)
                             showRenameTaskDialog = false
                             taskForMenu = null
                         }

@@ -88,4 +88,10 @@ interface StorageClient {
         remoteFilePath: String,
         outputStream: OutputStream
     ): Result<Unit>
+
+    /** 为一个独立传输工作者创建隔离客户端；该工作者内串行调用，不与其他工作者共用连接。 */
+    fun forTransferWorker(): StorageClient = this
+
+    /** 整个并发批次结束、各工作者都退出后，释放为传输创建的资源；默认无需释放。 */
+    fun closeTransferWorker() = Unit
 }

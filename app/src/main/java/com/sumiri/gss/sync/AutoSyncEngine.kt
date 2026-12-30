@@ -149,6 +149,9 @@ class AutoSyncEngine(
         // ④ 按校验结论定向执行
         val localChanges = inspection.localChanges
         val remoteChanges = inspection.remoteChanges
+        // 每次自动同步开始时读取一次，单项操作过程中不变。
+        val webdavConcurrentTransfer = task.protocol == ProtocolType.WEBDAV && prefs.getWebdavConcurrentTransfer()
+        val webdavConcurrentLimit = prefs.getWebdavConcurrentLimit()
         return@withContext when {
             // 两边都有改动：应用内也只是提示用户按需选择，快捷方式不替用户决定
             localChanges > 0 && remoteChanges > 0 ->
@@ -159,7 +162,14 @@ class AutoSyncEngine(
                 task = task,
                 onProgress = onProgress,
                 onProgressDetail = onProgressDetail,
-                flow = { controller.pushToSmb(context, task, server, shareName, localDir) }
+                flow = {
+                    controller.pushToSmb(
+                        context, task, server, shareName, localDir,
+                        webdavConcurrentTransfer = webdavConcurrentTransfer,
+                        webdavConcurrentLimit = webdavConcurrentLimit,
+                        webdavClientFactory = { StorageClientFactory.create(server).forTransferWorker() }
+                    )
+                }
             )
 
             // 只有远端改动 → 同步
@@ -167,7 +177,14 @@ class AutoSyncEngine(
                 task = task,
                 onProgress = onProgress,
                 onProgressDetail = onProgressDetail,
-                flow = { controller.pullFromSmb(context, task, server, shareName, localDir) }
+                flow = {
+                    controller.pullFromSmb(
+                        context, task, server, shareName, localDir,
+                        webdavConcurrentTransfer = webdavConcurrentTransfer,
+                        webdavConcurrentLimit = webdavConcurrentLimit,
+                        webdavClientFactory = { StorageClientFactory.create(server).forTransferWorker() }
+                    )
+                }
             )
 
             // 都没有：两端一致

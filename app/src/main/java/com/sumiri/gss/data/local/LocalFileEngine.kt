@@ -62,7 +62,7 @@ object LocalFileEngine {
         currentDir: File,
         result: MutableList<FileEntry>
     ) {
-        val files = currentDir.listFiles() ?: return
+        val files = currentDir.listFiles() ?: throw IllegalStateException("无法列出本地目录")
         for (file in files) {
             if (file.isDirectory) {
                 traverseDirectory(rootDir, file, result)
@@ -82,7 +82,13 @@ object LocalFileEngine {
                 // 例如每秒自动存档一次、只改动几个字节，此时大小相同、时间在 1 秒内，
                 // 会被误判为“没变化”而复用旧 MD5，导致改动永远同步不上去。
                 // 因此这里始终真实计算 MD5，正确性优先于性能。
-                val md5 = calculateMd5(file)
+                val md5 = try {
+                    calculateMd5(file)
+                } catch (e: java.io.IOException) {
+                    throw IllegalStateException("无法读取本地文件（${file.length()} 字节）", e)
+                } catch (e: SecurityException) {
+                    throw IllegalStateException("无权读取本地文件（${file.length()} 字节）", e)
+                }
 
                 result.add(
                     FileEntry(

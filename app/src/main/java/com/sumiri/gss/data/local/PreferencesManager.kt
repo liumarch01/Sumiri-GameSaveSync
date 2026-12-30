@@ -153,12 +153,37 @@ class PreferencesManager(context: Context) {
         }
     }
 
-    fun saveTaskList(taskList: List<SyncTask>) {
+    fun saveTaskList(taskList: List<SyncTask>) = synchronized(taskListLock) {
         val json = gson.toJson(taskList)
-        prefs.edit().putString("task_list_json", json).apply()
+        prefs.edit().putString("task_list_json", json).commit()
+        Unit
+    }
+
+    /** 校验和改名后一次提交映射，避免保存和旧基准迁移之间出现待改名任务。 */
+    fun renameTask(original: SyncTask, newName: String): List<SyncTask> = synchronized(taskListLock) {
+        val current = loadTaskList("")
+        val protocol = original.protocol ?: ProtocolType.SMB
+        val updated = current.map {
+            if (it.id == original.id && (it.protocol ?: ProtocolType.SMB) == protocol) {
+                it.copy(id = newName, displayName = newName)
+            } else it
+        }
+        val saved = prefs.edit().putString("task_list_json", gson.toJson(updated)).commit()
+        if (!saved) return@synchronized current
+        if (updated == current) return@synchronized current
+        updated
     }
 
     fun loadTaskList(defaultLocalPath: String): List<SyncTask> {
+        return decodeTaskList(defaultLocalPath)
+    }
+
+    /** 比较已保存的映射；旧数据的 protocol null 同样按 SMB 补齐。 */
+    fun peekTaskList(defaultLocalPath: String): List<SyncTask> = synchronized(taskListLock) {
+        decodeTaskList(defaultLocalPath)
+    }
+
+    private fun decodeTaskList(defaultLocalPath: String): List<SyncTask> {
         val json = prefs.getString("task_list_json", null)
         if (json.isNull_or_blank()) {
             return emptyList()
@@ -174,7 +199,12 @@ class PreferencesManager(context: Context) {
             .filterNotNull()
             .map { task ->
                 @Suppress("USELESS_ELVIS")
-                if (task.protocol == null) task.copy(protocol = ProtocolType.SMB) else task
+                val protocol: ProtocolType = task.protocol ?: ProtocolType.SMB
+                val serverId: String = if (task.serverId.isNullOrBlank()) {
+                    if (protocol == ProtocolType.WEBDAV) "webdav_server" else "smb_server"
+                } else task.serverId
+                if (task.protocol == null || task.serverId != serverId) task.copy(protocol = protocol, serverId = serverId)
+                else task
             }
     }
 
@@ -208,6 +238,26 @@ class PreferencesManager(context: Context) {
         return prefs.getBoolean("use_explicit_action_buttons", false)
     }
 
+    /** WebDAV 批量传输：关闭时逐个传输；默认关闭，SMB 始终逐个传输。 */
+    fun setWebdavConcurrentTransfer(concurrent: Boolean) {
+        prefs.edit().putBoolean("webdav_concurrent_transfer", concurrent).apply()
+    }
+
+    fun getWebdavConcurrentTransfer(): Boolean {
+        return prefs.getBoolean("webdav_concurrent_transfer", false)
+    }
+
+    /** 仅控制 WebDAV 并发开启时的上限；关闭并发时仍只有一个传输工作者。 */
+    fun setWebdavConcurrentLimit(limit: Int) {
+        val safeLimit = limit.coerceIn(WEBDAV_CONCURRENT_MIN, WEBDAV_CONCURRENT_MAX)
+        prefs.edit().putInt("webdav_concurrent_limit", safeLimit).apply()
+    }
+
+    fun getWebdavConcurrentLimit(): Int {
+        return prefs.getInt("webdav_concurrent_limit", WEBDAV_CONCURRENT_DEFAULT)
+            .coerceIn(WEBDAV_CONCURRENT_MIN, WEBDAV_CONCURRENT_MAX)
+    }
+
     fun setThemeMode(mode: String) {
         prefs.edit().putString("theme_mode", mode).apply()
     }
@@ -229,4 +279,11 @@ class PreferencesManager(context: Context) {
     }
 
     private fun String?.isNull_or_blank(): Boolean = this == null || this.trim().isEmpty()
+
+    companion object {
+        private val taskListLock = Any()
+        const val WEBDAV_CONCURRENT_MIN = 1
+        const val WEBDAV_CONCURRENT_DEFAULT = 3
+        const val WEBDAV_CONCURRENT_MAX = 64
+    }
 }

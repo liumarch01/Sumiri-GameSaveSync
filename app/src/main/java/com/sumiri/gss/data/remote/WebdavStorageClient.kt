@@ -7,6 +7,7 @@ import com.sumiri.gss.data.model.RemoteFileItem
 import com.sumiri.gss.data.model.RemoteServer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.ConnectionPool
 import okhttp3.Credentials
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -23,6 +24,7 @@ import java.net.URL
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * WebDAV 客户端，基于 OkHttp。
@@ -37,7 +39,10 @@ import java.util.concurrent.TimeUnit
  * 支持：PROPFIND 列目录/递归扫描、GET 下载、PUT 上传、DELETE 删除、
  * MKCOL 建目录、MOVE 重命名。认证使用 HTTP Basic。
  */
-class WebdavStorageClient(private val gson: Gson = Gson()) : StorageClient {
+class WebdavStorageClient(
+    private val gson: Gson = Gson(),
+    private val isolatedConnections: Boolean = false
+) : StorageClient {
 
     companion object {
         const val MANIFEST_FILE_NAME = "manifest.json"
@@ -83,15 +88,29 @@ class WebdavStorageClient(private val gson: Gson = Gson()) : StorageClient {
         """.trimIndent()
     }
 
-    /** 全局共享的 OkHttpClient（内部有连接池，复用可显著提升速度） */
+    /** 普通共享客户端复用连接；只有并发批次创建的独立工作者使用自己的连接池。 */
     private val httpClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
+            .apply {
+                if (isolatedConnections) connectionPool(ConnectionPool())
+            }
             .connectTimeout(TIMEOUT_SECONDS, TimeUnit.SECONDS)
             .readTimeout(TIMEOUT_SECONDS, TimeUnit.SECONDS)
             .writeTimeout(TIMEOUT_SECONDS, TimeUnit.SECONDS)
             .followRedirects(true)
             .followSslRedirects(true)
             .build()
+    }
+
+    /** 各传输工作者各自建一个连接池；不能使用 by lazy，否则所有实例仍是同一个客户端。 */
+    override fun forTransferWorker(): StorageClient = WebdavStorageClient(gson, isolatedConnections = true)
+
+    private val transferPoolClosed = AtomicBoolean(false)
+
+    override fun closeTransferWorker() {
+        if (isolatedConnections && transferPoolClosed.compareAndSet(false, true)) {
+            httpClient.connectionPool.evictAll()
+        }
     }
 
     // ==================== 对外 API ====================

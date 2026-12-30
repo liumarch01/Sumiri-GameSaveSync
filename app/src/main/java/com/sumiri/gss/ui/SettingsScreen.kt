@@ -58,7 +58,11 @@ fun SettingsScreen(
     onProtocolChanged: (String) -> Unit = {},
     /** 是否使用独立的推送 / 同步按钮（false = 主页显示「智能同步」） */
     useExplicitActionButtons: Boolean = false,
-    onUseExplicitActionButtonsChanged: (Boolean) -> Unit = {}
+    onUseExplicitActionButtonsChanged: (Boolean) -> Unit = {},
+    webdavConcurrentTransfer: Boolean = false,
+    onWebdavConcurrentTransferChanged: (Boolean) -> Unit = {},
+    webdavConcurrentLimit: Int = PreferencesManager.WEBDAV_CONCURRENT_DEFAULT,
+    onWebdavConcurrentLimitChanged: (Int) -> Unit = {}
 ) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
@@ -91,6 +95,7 @@ fun SettingsScreen(
     var showThemeMenu by remember { mutableStateOf(false) }
     var showLanguageMenu by remember { mutableStateOf(false) }
     var showAboutDialog by remember { mutableStateOf(false) }
+    var showWebdavConcurrentLimitDialog by remember { mutableStateOf(false) }
 
     // 使用指南 WebView 弹窗状态
     var showGuideWebView by remember { mutableStateOf(false) }
@@ -117,6 +122,9 @@ fun SettingsScreen(
     val msgConnectionOkFmt = stringResource(R.string.settings_connection_ok) // 连接成功！%1$s 存储服务响应正常。
     val msgConnectionFailedFmt = stringResource(R.string.settings_connection_failed)
     val msgCheckConfig = stringResource(R.string.settings_connection_check_config)
+    val concurrentLimitDesc = stringResource(
+        R.string.settings_webdav_concurrent_transfer_desc, webdavConcurrentLimit
+    ) // 并发开启时最多同时传输 %1$d 个文件；点击此项可修改
 
     Column(
         modifier = modifier
@@ -412,6 +420,18 @@ fun SettingsScreen(
 
         HorizontalDivider()
 
+        // 同一主题作用域内显示，不从组合的 Column 内返回，也不会遮挡开关区域。
+        if (showWebdavConcurrentLimitDialog && selectedProtocol == "WEBDAV") {
+            WebdavConcurrentLimitDialog(
+                currentLimit = webdavConcurrentLimit,
+                onDismiss = { showWebdavConcurrentLimitDialog = false },
+                onConfirm = { limit ->
+                    onWebdavConcurrentLimitChanged(limit)
+                    showWebdavConcurrentLimitDialog = false
+                }
+            )
+        }
+
         Text(stringResource(R.string.settings_general),
             style = MaterialTheme.typography.titleMedium,
             modifier = Modifier.padding(top = 6.dp, start = 6.dp),
@@ -452,6 +472,28 @@ fun SettingsScreen(
             },
             colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.background)
         )
+
+        if (selectedProtocol == "WEBDAV") {
+            ListItem(
+                headlineContent = { Text(stringResource(R.string.settings_webdav_concurrent_transfer_title)) }, // WebDAV 并发传输
+                supportingContent = { Text(concurrentLimitDesc) }, // 使用 %1$d 层并发传输 (试验版)
+                trailingContent = {
+                    Switch(
+                        checked = webdavConcurrentTransfer,
+                        onCheckedChange = onWebdavConcurrentTransferChanged,
+                        colors = SwitchDefaults.colors(
+                            uncheckedTrackColor = MaterialTheme.colorScheme.surfaceVariant,
+                            uncheckedThumbColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            uncheckedBorderColor = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    )
+                },
+                modifier = Modifier.clickable {
+                    showWebdavConcurrentLimitDialog = true
+                },
+                colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.background)
+            )
+        }
 
         // 主题外观 / 系统语言 —— 两项统一使用「下拉菜单」交互。
         // 整行可点击（点击后由箭头所在位置弹出菜单），不再只限制在右侧箭头上。
@@ -749,6 +791,57 @@ fun SettingsScreen(
             onDismiss = { showGuideWebView = false }
         )
     }
+}
+
+@Composable
+private fun WebdavConcurrentLimitDialog(
+    currentLimit: Int,
+    onDismiss: () -> Unit,
+    onConfirm: (Int) -> Unit
+) {
+    var input by remember { mutableStateOf(currentLimit.toString()) }
+    val parsedLimit = input.toIntOrNull()
+    val limitIsValid = parsedLimit != null &&
+        parsedLimit in PreferencesManager.WEBDAV_CONCURRENT_MIN..PreferencesManager.WEBDAV_CONCURRENT_MAX
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.settings_webdav_concurrent_limit_title)) }, // 设置 WebDAV 并发数
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = input,
+                    onValueChange = { value ->
+                        input = value.filter { it in '0'..'9' }.take(2)
+                    },
+                    label = { Text(stringResource(R.string.settings_webdav_concurrent_limit_label)) }, // 同时传输的文件数
+                    isError = !limitIsValid,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (!limitIsValid) {
+                    Text(
+                        text = stringResource(R.string.settings_webdav_concurrent_limit_error), // 请输入 1–64 的整数
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { parsedLimit?.let(onConfirm) },
+                enabled = limitIsValid
+            ) {
+                Text(stringResource(R.string.common_confirm)) // 确定
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.common_cancel)) // 取消
+            }
+        }
+    )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
