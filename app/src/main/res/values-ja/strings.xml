@@ -1,150 +1,335 @@
-<resources><!-- 日语翻译-->
+<resources><!-- 日本語翻訳 由DeepSeek翻译，未审查 -->
     <!-- ══════════════════════════════════════════════════════════════ -->
-    <!-- [1] 应用信息 （完成）                                           -->
+    <!-- [1] アプリ情報                                                  -->
     <!-- ══════════════════════════════════════════════════════════════ -->
     <string name="app_name">GameSS</string>
     <string name="app_full_name">GameSaveSync (GameSS)</string>
 
     <!-- ══════════════════════════════════════════════════════════════ -->
-    <!-- [2] 底部 Tab / 顶栏标题                                         -->
+    <!-- [2] ボトムタブ / トップバータイトル                               -->
     <!-- ══════════════════════════════════════════════════════════════ -->
-    <!-- 底部导航栏 （完成）-->
+    <!-- ボトムナビゲーションバー -->
     <string name="tab_home">ホーム</string>
     <string name="tab_file_manager">ファイル管理</string>
     <string name="tab_settings">設定</string>
-    <!-- 顶部标题栏 （完成）-->
+    <!-- トップタイトルバー -->
     <string name="title_home">GameSaveSync</string>
-    <string name="title_file_manager">ファイル管理 &amp; マッピング</string>
+    <string name="title_file_manager">ファイル管理&amp;マッピング</string>
     <string name="title_settings">システム設定</string>
-    <!-- 顶栏操作按钮与重置弹窗 （完成）-->
-    <string name="main_action_add_mapping">マッピングを追加</string>
+    <!-- トップバー操作ボタンとリセットダイアログ -->
+    <string name="main_action_add_mapping">マッピング追加</string>
     <string name="main_action_reset">リセット</string>
     <string name="main_dialog_reset_config_title">設定のリセット</string>
-    <string name="main_dialog_reset_config_message">保存されているすべてのサーバーとマッピングの設定を消去しますか？この操作は取り消せません！</string><!--DS-->
+    <string name="main_dialog_reset_config_message">保存されているすべてのサーバーとマッピング設定を消去してもよろしいですか？この操作は取り消せません！</string>
     <string name="main_dialog_reset_confirm">リセットする</string>
 
     <!-- ══════════════════════════════════════════════════════════════ -->
-    <!-- [3] 通用按钮 （完成）                                           -->
+    <!-- [3] 共通ボタン                                                  -->
     <!-- ══════════════════════════════════════════════════════════════ -->
     <string name="common_cancel">キャンセル</string>
     <string name="common_confirm">確定</string>
     <string name="common_close">閉じる</string>
     <string name="common_delete">削除</string>
-    <string name="common_rename">名前の変更</string>
+    <string name="common_rename">名前変更</string>
 
     <!-- ══════════════════════════════════════════════════════════════ -->
-    <!-- [4] 主页                                                        -->
+    <!-- [4] ホーム                                                      -->
     <!-- ══════════════════════════════════════════════════════════════ -->
-    <!-- ══ 4.1 当前任务卡片 ══ -->
-    <string name="home_current_task_label">同步任务管理</string>
-    <string name="home_no_rules_title">当前无任何映射规则</string>
-    <string name="home_no_rules_hint">请先在【文件管理&amp;映射】中添加规则</string>
-    <string name="home_all_tasks_title">所有任务 (%1$d 个)</string>
-    <string name="home_task_name_prefix">任务名称: </string>
-    <string name="home_task_local_prefix">本地目录: </string>
-    <string name="home_task_remote_prefix">远端目录: </string>
-    <string name="home_switch_task">切换任务</string>
+    <!-- ══ 4.1 現在のタスクカード ══ -->
+    <string name="home_current_task_label">同期タスク管理</string>
+    <string name="home_no_rules_title">現在マッピングルールがありません</string>
+    <string name="home_no_rules_hint">まず【ファイル管理 &amp; マッピング】でルールを追加してください</string>
+    <string name="home_all_tasks_title">すべてのタスク (%1$d 件)</string>
+    <string name="home_task_name_prefix"><!--タスク名: --></string>
+    <string name="home_task_local_prefix">ローカル: </string>
+    <string name="home_task_remote_prefix">リモート: </string>
+    <string name="home_switch_task">タスク切替</string>
 
-    <!-- ══ 4.2 状态检测提示 ══ -->
-    <string name="home_refresh_status">重新检测状态</string>
-    <string name="tip_no_rules">当前无任何规则，请先在【文件管理】中添加映射</string>
-    <string name="tip_no_ip">请先在【设置】中配置远端存储 IP 地址</string>
-    <string name="tip_testing_conn">正在测试远端存储连通性...</string>
-    <string name="tip_scanning_remote">正在扫描远端文件...</string>
-    <string name="tip_conn_failed">无法连接至远端存储服务: %1$s</string>
-    <string name="connection_failed_unknown">无法连接</string>
-    <string name="tip_both_changed">检测到本地与远端均有变动，请按需选择【推送】或【同步】</string>
-    <string name="tip_remote_changed">检测到远端有更新的存档变更 (%1$d 项)，建议执行【同步】</string>
-    <string name="tip_local_changed">检测到本地有未推送的最新存档 (%1$d 项)，建议执行【推送】</string>
-    <string name="tip_fully_synced">本地与远端存档完全同步~已是最新版本！</string>
-    <string name="tip_all_tasks_mode">当前模式：全选所有任务</string>
+    <!-- ══ 4.2 状態検出のヒント ══ -->
+    <string name="home_refresh_status">状態を再検出</string>
+    <string name="tip_no_rules">現在ルールがありません。まず【ファイル管理】でマッピングを追加してください</string>
+    <string name="tip_no_ip">まず【設定】でリモートストレージのIPアドレスを設定してください</string>
+    <string name="tip_testing_conn">リモートストレージの接続をテスト中…</string>
+    <string name="tip_scanning_remote">リモートファイルをスキャン中…</string>
+    <string name="tip_conn_failed">リモートストレージサービスに接続できません: %1$s</string>
+    <string name="connection_failed_unknown">接続できません</string>
+    <string name="tip_both_changed">ローカルとリモートの両方に変更が検出されました。【プッシュ】または【同期】を選択してください</string>
+    <string name="tip_remote_changed">リモートに新しいセーブデータの変更が検出されました (%1$d 件)。【同期】の実行をおすすめします</string>
+    <string name="tip_local_changed">ローカルに未プッシュの最新セーブデータが検出されました (%1$d 件)。【プッシュ】の実行をおすすめします</string>
+    <string name="tip_fully_synced">ローカルとリモートのセーブデータは完全に同期済みです～最新バージョンです！</string>
+    <string name="tip_all_tasks_mode">現在のモード：すべてのタスクを選択</string>
 
-    <!-- ══ 4.3 推送 / 同步 与实时日志 ══ （完成）-->
+    <!-- ══ 4.3 プッシュ / 同期とリアルタイムログ ══ -->
     <string name="btn_push">プッシュ</string>
     <string name="btn_sync">同期</string>
     <string name="btn_smart_sync">スマート同期</string>
-    <string name="home_sync_log_title">同期リアルタイムログ：</string>
-    <string name="log_ready">準備完了！【ファイル管理&amp;マッピング】でゲームセーブのマッピングを追加できますよ～</string>
-    <string name="home_push_progress">プッシュ中 (%1$d/%2$d): タスク %3$s...</string>
+    <string name="home_sync_log_title">リアルタイム同期ログ：</string>
+    <string name="log_ready">準備完了！【ファイル管理 &amp; マッピング】でさらにゲームセーブのマッピングを追加できますよ～</string>
+    <string name="home_push_progress">プッシュ中 (%1$d/%2$d): タスク %3$s…</string>
     <string name="home_push_failed">タスク %1$s のプッシュに失敗しました: %2$s</string>
-    <string name="home_pull_progress">取得中 (%1$d/%2$d): タスク %3$s...</string>
+    <string name="home_pull_progress">プル中 (%1$d/%2$d): タスク %3$s…</string>
     <string name="home_pull_failed">タスク %1$s の同期に失敗しました: %2$s</string>
 
-    <!-- ══════════════════════════════════════════════════════════════ -->
-    <!-- [6] 设置页                                                      -->
-    <!-- ══════════════════════════════════════════════════════════════ -->
-    <!-- ══ 6.1 存储协议配置（页面上部） ══ -->
-    <!-- 顶部协议标题 -->
-    <string name="settings_protocol_smb_title">SMB协议配置</string>
-    <string name="settings_protocol_webdav_title">WebDAV协议配置</string>
-    <string name="settings_switch_protocol_hint">(切换协议)</string>
-    <!-- 协议选择弹窗 -->
-    <string name="settings_protocol_dialog_title">选择存储协议</string>
-    <string name="settings_protocol_smb">SMB (局域网)</string>
-    <string name="settings_protocol_webdav">WebDAV (网盘)</string>
-    <!-- SMB 表单 -->
-    <string name="settings_smb_ip_label">远端地址</string>
-    <string name="settings_smb_ip_placeholder">例如: 192.168.100.91</string>
-    <string name="settings_smb_share_label">共享文件夹名称</string>
-    <string name="settings_smb_share_placeholder">例如: D(整个D盘)或 GameSave</string>
-    <string name="settings_smb_user_label">用户名</string>
-    <string name="settings_smb_user_placeholder">例如: Administrator</string>
-    <string name="settings_smb_pass_label">账户密码</string>
-    <string name="settings_smb_pass_placeholder">无密码留空</string>
-    <!-- WebDAV 表单 -->
-    <string name="settings_webdav_url_label">WebDAV 服务器 URL</string>
-    <string name="settings_webdav_url_placeholder">例如: dav.example.com/dav/</string>
-    <string name="settings_webdav_user_label">WebDAV 账号</string>
-    <string name="settings_webdav_user_placeholder">例如: user@example.com</string>
-    <string name="settings_webdav_pass_label">WebDAV 密码</string>
-    <string name="webdav_presets">选择预设服务器</string>
-    <!-- 密码可见性 -->
-    <string name="password_show">显示密码</string>
-    <string name="password_hide">隐藏密码</string>
-    <!-- 测试连接 -->
-    <string name="settings_test_connection">测试连接</string>
-    <string name="settings_testing">测试中...</string>
-    <string name="settings_testing_connection">正在测试连接...</string>
-    <string name="settings_connection_ok">连接成功！%1$s 存储服务响应正常</string>
-    <string name="settings_connection_failed">连接失败: %1$s</string>
-    <string name="settings_connection_check_config">请检查服务器配置</string>
+    <!-- ══ 4.4 タスク管理ダイアログ ══ -->
+    <string name="home_task_manage_title">マッピングタスク管理</string>
+    <string name="home_task_manage_empty">現在ルールがありません。まず【ファイル管理】でマッピングを追加してください</string>
+    <string name="home_task_select_all">すべてのタスクを選択 (%1$d 件)</string>
+    <string name="home_task_rule_name_prefix"><!--ルール名: --></string>
+    <string name="home_task_local_prefix_short">ローカル: </string>
+    <string name="home_task_remote_prefix_short">リモート: </string>
+    <!-- 長押しメニュー -->
+    <string name="home_task_menu_repair">ローカルセーブを修復</string>
+    <string name="home_task_menu_rename">マッピング名を変更</string>
+    <string name="home_task_menu_delete">マッピングルールを削除</string>
+    <!-- ローカルセーブ修復ダイアログ -->
+    <string name="home_repair_local_title">ローカルセーブを修復</string>
+    <string name="home_repair_local_message">"リモートのセーブデータを使用してローカルセーブ【%1$s】を修復します。この操作は主にローカルセーブが破損して開けない場合や誤って削除された場合に使用します"</string>
+    <string name="home_repair_local_confirm">修復する</string>
+    <string name="home_repair_local_confirm_title">ローカルセーブの修復を確認しますか？</string>
+    <string name="home_repair_local_confirm_message">"ローカルセーブはリモートセーブの内容に復元され、新規追加や新たに変更された内容は上書きされます。この操作は取り消せません！続行しますか？"</string>
+    <string name="home_repair_local_confirm_ok">修復する</string>
+    <string name="home_repair_local_toast_success">修復成功</string>
+    <string name="home_repair_local_toast_failed">修復失敗</string>
+    <!-- マッピング名変更ダイアログ -->
+    <string name="home_rename_task_title">タスク名を変更</string>
+    <string name="home_rename_task_label">新しいタスク名</string>
+    <string name="home_rename_task_confirm">保存する</string>
+    <string name="home_rename_task_duplicate">同じ名前のタスクが既に存在します</string>
+    <string name="home_rename_task_duplicate_path">同じタスクが既に存在します</string>
+    <!-- マッピング削除確認ダイアログ -->
+    <string name="home_delete_task_title">マッピングの削除を確認</string>
+    <string name="home_delete_task_message">"マッピングタスク【%1$s】を削除してもよろしいですか？この操作は取り消せません"</string>
+    <string name="home_delete_task_confirm">削除する</string>
 
-    <!-- ══ 6.2 常规设置（页面下部，从上到下顺序） ══ （完成）-->
-    <string name="settings_general">一般設置</string>
-    <!-- 显示隐藏文件 （完成）-->
+    <!-- ══ 4.5 競合 / ベース / リモート異常の処理 ══ -->
+    <!-- セーブデータ競合ダイアログ -->
+    <string name="conflict_dialog_title">セーブデータの競合</string>
+    <string name="conflict_dialog_message">以下のファイルはローカルとリモートの両方に異なる変更があります。保持するバージョンを選択してください：</string>
+    <string name="conflict_keep_local">ローカルを保持</string>
+    <string name="conflict_keep_remote">リモートを使用</string>
+    <string name="conflict_keep_both">両方保持</string>
+    <string name="conflict_cancel">後で処理</string>
+    <string name="conflict_type_both_modified">両方とも変更済み</string>
+    <string name="conflict_type_local_deleted">ローカルで削除済み、リモートで変更済み</string>
+    <string name="conflict_type_remote_deleted">リモートで削除済み、ローカルで変更済み</string>
+    <string name="tip_conflict_detected">%1$d 件の競合ファイルが検出されました。【プッシュ】または【同期】をタップして処理してください</string>
+    <!-- ベースバージョン選択ダイアログ（base消失） -->
+    <string name="rebuild_dialog_title">ベースバージョンを選択</string>
+    <string name="rebuild_dialog_message">ローカルとリモートの両方にセーブデータがありますが、同期ベースがありません（初回同期またはベースが消失）。どちらを基準にするか選択してください：</string>
+    <!-- ローカルとリモートの両方に変更がある場合（並行変更）：ファイル単位のマージはできず、全体でどちらかを選択する必要があります -->
+    <string name="concurrent_dialog_title">ローカルとリモートの両方に変更があります</string>
+    <string name="concurrent_dialog_message">両方とも前回の同期から変更されていますか？ファイル単位でマージすると両方の変更が混ざり、どちらも行っていない状態になるため、全体としてどちらかを基準にする必要があります：</string>
+    <!-- 二重確認（「両方に変更がある」場合の全体上書きのみ、操作は取り消せません） -->
+    <string name="concurrent_confirm_title">上書きを確認しますか？</string>
+    <string name="concurrent_confirm_use_local">【ローカル】を基準にします。リモートのセーブデータはローカルの内容で上書きされ、もう一方のデバイスの変更は失われます。この操作は取り消せません！</string>
+    <string name="concurrent_confirm_use_remote">【リモート】を基準にします。ローカルのセーブデータはリモートの内容で上書きされ、このデバイスの変更は失われます。この操作は取り消せません！</string>
+    <string name="concurrent_confirm_ok">上書きする</string>
+    <string name="rebuild_use_local">ローカルを基準</string>
+    <string name="rebuild_use_remote">リモートを基準</string>
+    <string name="tip_rebuild_needed">同期ベースがありません。まずどちらを基準にするか選択してください</string>
+    <!-- リモートが空になった場合のダイアログ -->
+    <string name="rebuild_wiped_title">リモートのセーブデータが空になりました</string>
+    <string name="rebuild_wiped_message">リモートディレクトリにファイルとマニフェストが一切ありません。誤って削除されたか、共有パスの設定が間違っている可能性があります。処理方法を選択してください（自動的には何も実行されません）：</string>
+    <string name="rebuild_wiped_push">再アップロード</string>
+    <string name="rebuild_wiped_cancel">後で処理</string>
+    <!-- リモートファイル欠損ダイアログ（外部での誤削除の可能性） -->
+    <string name="remote_deleted_dialog_title">リモートファイルが存在しません</string>
+    <string name="remote_deleted_dialog_message">以下のファイルはリモートに存在しませんか？リモートで意図的に削除したか、PCで誤って削除/移動した可能性があります。処理方法を選択してください：</string>
+    <string name="remote_deleted_apply_delete">同期削除</string>
+    <string name="remote_deleted_restore">再アップロード</string>
+    <string name="tip_remote_deleted">リモートで %1$d 件のファイルが削除されました。【同期】の実行をおすすめします</string>
+    <string name="tip_local_dir_missing">ローカルディレクトリが存在しません。マッピングのローカルパスが名前変更または削除されていないか確認してください</string>
+    <!-- 出所不明のリモートファイルダイアログ（アプリを経由せずに追加されたファイル） -->
+    <string name="remote_added_dialog_title">リモートに未知のファイルが存在します</string>
+    <string name="remote_added_dialog_message">以下のファイルはリモートに存在しますが、このアプリを通じて追加されたものではありません（PCで手動でコピーした可能性があります）。処理方法を選択してください：</string>
+    <string name="remote_added_sync">ローカルに同期</string>
+    <string name="remote_added_delete">リモートファイルを削除</string>
+    <!-- リモートファイルが外部で変更された場合のダイアログ（サイズがリモートマニフェストの記録と一致しない） -->
+    <string name="remote_modified_dialog_title">リモートファイルが外部で変更されました</string>
+    <string name="remote_modified_dialog_message">以下のファイルはリモートのサイズが同期マニフェストの記録と一致しません（PCで手動で変更した可能性があります）。どちらが新しいか判断できないため、処理方法を選択してください：</string>
+    <string name="remote_modified_use_remote">リモートバージョンを使用</string>
+    <string name="remote_modified_use_local">ローカルバージョンを使用</string>
+    <string name="tip_remote_added_outside">リモートに %1$d 件の同期以外で追加されたファイルがあります。【同期】の実行をおすすめします</string>
+    <string name="tip_remote_modified_outside">リモートに %1$d 件のファイルが外部で変更されました（サイズがマニフェストの記録と一致しません）。同期後に確認してください</string>
+    <!-- リモートマニフェスト（manifest.json）の状態 -->
+    <string name="tip_remote_manifest_lost">リモートマニフェストが失われました。実際のファイルからベースを再構築しました</string>
+    <string name="tip_remote_manifest_rebuilt">リモートマニフェストを自動的に補完しました。セーブデータの内容は一致しています</string>
+    <!-- ローカルに未プッシュの変更がある場合のヒント -->
+    <string name="tip_local_must_push">ローカルに未プッシュの変更があります。まず【プッシュ】をタップしてください</string>
+
+    <!-- ══ 4.6 決定ダイアログ - 実行中の進捗ヒント ══ -->
+    <string name="op_keep_remote">リモートバージョンを適用中…</string>
+    <string name="op_keep_local">ローカルバージョンを適用中…</string>
+    <string name="op_apply_delete">ローカルファイルを削除中…</string>
+    <string name="op_restore">リモートに再アップロード中…</string>
+    <string name="op_sync_to_local">ローカルにダウンロード中…</string>
+    <string name="op_delete_remote">リモートファイルを削除中…</string>
+    <string name="op_rebuild_local">ローカルを基準に再構築中…</string>
+    <string name="op_rebuild_remote">リモートを基準に再構築中…</string>
+
+    <!-- ══════════════════════════════════════════════════════════════ -->
+    <!-- [5] ファイル管理ページ                                          -->
+    <!-- ══════════════════════════════════════════════════════════════ -->
+    <!-- ══ 5.1 権限バナー ══ -->
+    <string name="fm_permission_msg">ストレージ内のファイルを読み取るには読み取り権限の付与が必要です</string>
+    <string name="fm_grant_permission">権限を付与</string>
+    <!-- ══ 5.2 パスバー ══ -->
+    <string name="fm_back">戻る</string>
+    <string name="fm_local_path_prefix">ローカル: </string>
+    <string name="fm_remote_path_prefix">リモート: /</string>
+    <!-- ══ 5.3 リスト状態 ══ -->
+    <string name="fm_local_empty">ディレクトリは空です</string>
+    <string name="fm_need_permission">まず権限を付与してください</string>
+    <string name="fm_remote_not_configured">リモートサーバーが未設定です</string>
+    <string name="fm_remote_empty">リモートディレクトリは空です</string>
+    <string name="fm_remote_error">リモートディレクトリの読み取りに失敗しました</string>
+    <!-- ══ 5.4 長押しメニュー ══ -->
+    <string name="fm_menu_open_with">開き方</string>
+    <string name="fm_menu_copy_to_remote">コピー &gt;</string>
+    <string name="fm_menu_copy_to_local">&lt; コピー</string>
+    <!-- ══ 5.5 新規フォルダ ══ -->
+    <string name="fm_new_folder">新規フォルダ</string>
+    <string name="fm_new_local_folder_title">ローカルに新規フォルダ</string>
+    <string name="fm_new_remote_folder_title">リモートに新規フォルダ</string>
+    <string name="fm_new_folder_label">フォルダ名</string>
+    <string name="fm_create">作成</string>
+    <!-- ══ 5.6 名前変更ダイアログ ══ -->
+    <string name="fm_rename_dialog_title">"'%1$s' の名前を変更"</string>
+    <string name="fm_rename_label">新しい名前</string>
+    <!-- ══ 5.7 削除確認ダイアログ ══ -->
+    <string name="fm_delete_dialog_title">削除の確認</string>
+    <string name="fm_delete_dialog_message">"【%1$s】を削除してもよろしいですか？この操作は取り消せません"</string>
+    <string name="fm_delete_confirm">削除する</string>
+    <!-- ══ 5.8 コピー通知トースト ══ -->
+    <string name="fm_toast_copying_to_remote">リモートにコピー中: %1$s…</string>
+    <string name="fm_toast_copied_to_remote">リモートへのコピーに成功しました: %1$s</string>
+    <string name="fm_toast_copying_to_local">ローカルにコピー中: %1$s…</string>
+    <string name="fm_toast_copied_to_local">ローカルへのコピーに成功しました: %1$s</string>
+    <string name="fm_toast_remote_need_copy_first">リモートファイルは先にローカルにコピーしてから開く必要があります</string>
+    <string name="fm_toast_copy_failed">コピーに失敗しました: %1$s</string>
+    <string name="fm_toast_copy_failed_reason">コピーに失敗しました: %1$s（%2$s）</string>
+    <!-- ══ 5.9 マッピングルール作成ダイアログ ══ -->
+    <string name="fm_create_mapping_title">ファイルマッピングルールを作成</string>
+    <string name="fm_create_mapping_local_label">現在のローカルパスをマッピング</string>
+    <string name="fm_create_mapping_remote_label">現在のリモートパスをマッピング</string>
+    <string name="fm_create_mapping_name_label">マッピングタスク名</string>
+    <string name="fm_create_mapping_name_placeholder">例: Galgame</string>
+    <string name="fm_create_mapping_confirm">マッピングする</string>
+
+    <!-- ══════════════════════════════════════════════════════════════ -->
+    <!-- [6] 設定ページ                                                  -->
+    <!-- ══════════════════════════════════════════════════════════════ -->
+    <!-- ══ 6.1 ストレージプロトコル設定（ページ上部） ══ -->
+    <!-- トッププロトコルタイトル -->
+    <string name="settings_protocol_smb_title">SMBプロトコル設定</string>
+    <string name="settings_protocol_webdav_title">WebDAVプロトコル設定</string>
+    <string name="settings_switch_protocol_hint">(プロトコル切替)</string>
+    <!-- プロトコル選択ダイアログ -->
+    <string name="settings_protocol_dialog_title">ストレージプロトコルを選択</string>
+    <string name="settings_protocol_smb">SMB (LAN)</string>
+    <string name="settings_protocol_webdav">WebDAV (クラウド)</string>
+    <!-- SMB フォーム -->
+    <string name="settings_smb_ip_label">リモートアドレス</string>
+    <string name="settings_smb_ip_placeholder">例: 192.168.100.91</string>
+    <string name="settings_smb_share_label">共有フォルダ名</string>
+    <string name="settings_smb_share_placeholder">例: D(Dドライブ全体)または GameSave</string>
+    <string name="settings_smb_user_label">ユーザー名</string>
+    <string name="settings_smb_user_placeholder">例: Administrator</string>
+    <string name="settings_smb_pass_label">アカウントパスワード</string>
+    <string name="settings_smb_pass_placeholder">パスワードなしの場合は空欄</string>
+    <!-- WebDAV フォーム -->
+    <string name="settings_webdav_url_label">WebDAV サーバー URL</string>
+    <string name="settings_webdav_url_placeholder">例: dav.example.com/dav/</string>
+    <string name="settings_webdav_user_label">WebDAV アカウント</string>
+    <string name="settings_webdav_user_placeholder">例: user@example.com</string>
+    <string name="settings_webdav_pass_label">WebDAV パスワード</string>
+    <string name="webdav_presets">プリセットサーバーを選択</string>
+    <!-- パスワード表示 -->
+    <string name="password_show">パスワードを表示</string>
+    <string name="password_hide">パスワードを隠す</string>
+    <!-- 接続テスト -->
+    <string name="settings_test_connection">接続テスト</string>
+    <string name="settings_testing">テスト中…</string>
+    <string name="settings_testing_connection">接続をテスト中…</string>
+    <string name="settings_connection_ok">接続成功！%1$s ストレージサービスは正常に応答しています</string>
+    <string name="settings_connection_failed">接続失敗: %1$s</string>
+    <string name="settings_connection_check_config">サーバー設定を確認してください</string>
+
+    <!-- ══ 6.2 一般設定（ページ下部、上から下への順） ══ -->
+    <string name="settings_general">一般設定</string>
+    <!-- 隠しファイルを表示 -->
     <string name="settings_show_hidden_title">隠しファイルを表示</string>
-    <string name="settings_show_hidden_desc">ファイルマネージャーでシステムの隠しファイルを表示します</string>
-    <!-- 独立操作按钮开关 （完成）-->
-    <string name="settings_explicit_actions_title">個別の操作ボタンを使用</string>
-    <string name="settings_explicit_actions_desc">「プッシュ」と「同期」のボタンを個別に表示します</string>
-    <!-- 主题外观 （完成）-->
-    <string name="settings_theme_title">テーマ</string>
+    <string name="settings_show_hidden_desc">ファイルマネージャーにシステムの隠しファイルを表示</string>
+    <!-- 独立操作ボタンスイッチ -->
+    <string name="settings_explicit_actions_title">個別操作ボタンを使用</string>
+    <string name="settings_explicit_actions_desc">独立した「プッシュ」と「同期」ボタンを使用</string>
+    <!-- WebDAV 並列転送（WebDAV設定にのみ表示） -->
+    <string name="settings_webdav_concurrent_transfer_title">WebDAV 並列転送</string>
+    <string name="settings_webdav_concurrent_transfer_desc">%1$d 層の並列転送を使用 (試験版)</string>
+    <string name="settings_webdav_concurrent_limit_title">WebDAV 並列数を設定</string>
+    <string name="settings_webdav_concurrent_limit_label">1回の並列数</string>
+    <string name="settings_webdav_concurrent_limit_error">1～64 の整数を入力してください</string>
+    <!-- SMB 並列転送（SMB設定にのみ表示） -->
+    <string name="settings_smb_concurrent_transfer_title">SMB 並列転送</string>
+    <!-- テーマ外観 -->
+    <string name="settings_theme_title">テーマ外観</string>
     <string name="settings_theme_system">システムに従う</string>
     <string name="settings_theme_light">ライトモード</string>
     <string name="settings_theme_dark">ダークモード</string>
-    <string name="settings_theme_dialog_title">テーマを選択</string>
-    <!-- 系统语言 （完成）-->
-    <string name="settings_language_title">言葉</string>
-    <string name="settings_language_dialog_title">システム言葉を選択</string>
-    <string name="lang_chinese">简体中文 (中国語)</string>
+    <string name="settings_theme_dialog_title">テーマ外観を選択</string>
+    <!-- システム言語 -->
+    <string name="settings_language_title">システム言語</string>
+    <string name="settings_language_dialog_title">システム言語を選択</string>
+    <string name="lang_chinese">简体中文 (簡体字中国語)</string>
     <string name="lang_english">English (英語)</string>
-    <string name="lang_japanese">日本語</string>
+    <string name="lang_japanese">日本語-DeepSeekによる翻訳(未審査)</string>
 
-    <!-- ══ 6.3 关于 ══ -->
+    <!-- ══ 6.3 アプリについて ══ -->
     <string name="settings_about_title">GameSaveSync</string>
-    <string name="settings_about_version">版本 %1$s</string>
-    <string name="settings_about_version_label">版本号: %1$s</string>
-    <string name="settings_check_update">检查更新</string>
-    <string name="settings_checking_update">正在查询 GitHub Releases...</string>
-    <string name="settings_guide">使用指南</string>
-    <string name="settings_guide_title">使用指南</string>
-    <string name="settings_guide_back">返回关于页面</string>
-    <string name="settings_github_link">GitHub仓库 - すみり</string>
-    <!-- 检查更新结果 -->
-    <string name="update_new_version">发现新版本: %1$s！点击此处下载</string>
-    <string name="update_up_to_date">当前已是最新版本 (%1$s)</string>
-    <string name="update_failed_http">获取更新失败 (HTTP %1$d)</string>
-    <string name="update_failed">检查更新失败: %1$s</string>
-    <string name="update_failed_network">网络异常</string>
+    <string name="settings_about_version">バージョン %1$s</string>
+    <string name="settings_about_version_label">バージョン番号: %1$s</string>
+    <string name="settings_check_update">アップデートを確認</string>
+    <string name="settings_checking_update">GitHub Releases を確認中…</string>
+    <string name="settings_guide">使用ガイド</string>
+    <string name="settings_guide_title">使用ガイド</string>
+    <string name="settings_guide_back">アプリについてページに戻る</string>
+    <string name="settings_github_link">GitHubリポジトリ - すみり</string>
+    <!-- アップデート確認結果 -->
+    <string name="update_new_version">新しいバージョンが見つかりました: %1$s！ここをタップしてダウンロード</string>
+    <string name="update_up_to_date">すでに最新バージョンです (%1$s)</string>
+    <string name="update_failed_http">アップデートの取得に失敗しました (HTTP %1$d)</string>
+    <string name="update_failed">アップデートの確認に失敗しました: %1$s</string>
+    <string name="update_failed_network">ネットワークエラー</string>
 
+    <!-- ══════════════════════════════════════════════════════════════ -->
+    <!-- [7] クイック同期（クイック設定タイル / 通知）                     -->
+    <!-- ══════════════════════════════════════════════════════════════ -->
+    <!-- 説明：同期プロセスと結果の文言はすべて第 [4] グループを再利用（元のフロー statusText）、ここにはタイルと通知自体の文言のみ -->
+    <!-- ══ 7.1 クイック設定タイル ══ -->
+    <string name="tile_label">スマート同期</string>
+    <string name="tile_subtitle_idle">タップでプッシュか同期を自動判定</string>
+    <string name="tile_subtitle_running">同期中…</string>
+    <string name="tile_subtitle_all_mode">まずアプリ内で単一のタスクを選択してください</string>
+    <!-- ══ 7.2 通知チャンネル ══ -->
+    <string name="notif_channel_progress">同期の進捗</string>
+    <string name="notif_channel_result">同期結果</string>
+    <string name="notif_channel_attend">アプリ内での処理が必要</string>
+    <string name="notif_channel_desc_progress">クイック同期進行中の常駐通知</string>
+    <string name="notif_channel_desc_result">クイック同期終了後の結果通知</string>
+    <string name="notif_channel_desc_attend">クイック同期で判断が必要な状況が発生した際に、アプリ内での処理を促す通知</string>
+    <!-- ══ 7.3 通知タイトル ══ -->
+    <string name="notif_title_running">セーブデータを同期中…</string>
+    <string name="notif_title_finished">同期完了</string>
+    <string name="notif_title_noop">同期不要</string>
+    <string name="notif_title_attend">アプリ内で処理してください</string>
+    <string name="notif_title_failed">同期失敗</string>
+    <!-- 元のフローの文言が「操作不要」を表すか判断するために使用（第 [4] グループの「…プル不要！」「…プッシュ不要！」に対応） -->
+    <string name="notif_keyword_noop">不要</string>
+    <!-- ══ 7.4 未実行の理由（本文は第 [4] グループのヒントを再利用） ══ -->
+    <string name="notif_body_attend">%1$s。GameSS を開いて処理してください</string>
+    <string name="notif_body_no_target">現在選択中の同期タスクがありません。まず GameSS を開いてタスクを選択してください</string>
+    <string name="notif_body_busy">すでに同期が進行中です。しばらくしてから再試行してください</string>
+    <string name="notif_body_no_mapping">現在同期マッピングがありません。まず GameSS を開いてマッピングを追加してください</string>
+    <string name="notif_body_scan_failed">リモートファイルを読み取れません。ネットワークとサーバー設定を確認して再試行してください</string>
+    <string name="notif_body_local_dir_missing">ローカルディレクトリが存在しません。マッピングのローカルパスが名前変更または削除されていないか確認してください</string>
 </resources>

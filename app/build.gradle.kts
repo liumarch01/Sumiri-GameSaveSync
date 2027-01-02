@@ -12,7 +12,7 @@ android {
         applicationId = "com.sumiri.gss"//[.beta]
         minSdk = 23
         targetSdk = 35
-        versionCode = 20261230
+        versionCode = 20270102
         versionName = "1.2.0"//[(测试版)]
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"

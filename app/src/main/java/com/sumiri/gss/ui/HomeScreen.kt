@@ -18,6 +18,8 @@ import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.MoreVert//Menu
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.FilterAlt
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SettingsBackupRestore
 import androidx.compose.material3.*
@@ -54,6 +56,12 @@ import com.sumiri.gss.ui.theme.smbBadgeColor
 import com.sumiri.gss.util.AndroidDataPathUtil
 import kotlinx.coroutines.launch
 import android.widget.Toast
+import androidx.compose.animation.core.spring
+import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.ManageSearch
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.res.colorResource
+import androidx.compose.ui.text.font.FontWeight
 import kotlinx.coroutines.delay
 import java.io.File
 import java.text.SimpleDateFormat
@@ -476,7 +484,7 @@ fun HomeScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 16.dp, bottom = 16.dp, start = 16.dp),
+                    .padding(top = 16.dp, bottom = 16.dp, start = 16.dp, end = 16.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -487,36 +495,55 @@ fun HomeScreen(
                     // 全选模式下各任务协议可能不同，此时不显示标签，避免产生歧义。
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
-                            text = stringResource(R.string.home_current_task_label), // 当前任务 (点击管理/切换)
+                            text = stringResource(R.string.home_current_task_label), // 同步任务管理
                             style = MaterialTheme.typography.labelLarge,
                             color = MaterialTheme.colorScheme.primary
                         )
+                        //Spacer(modifier = Modifier.width(2.dp))
+                        Icon(
+                            Icons.Default.ArrowDropDown,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.weight(1f, fill = true))
                         if (!isSyncAllMode && currentTask != null) {
-                            Spacer(modifier = Modifier.width(8.dp))
+                            //Spacer(modifier = Modifier.width(8.dp))
                             ProtocolBadge(protocol = currentTask.protocol)
                         }
                     }
-                    Spacer(modifier = Modifier.height(4.dp))
+                    HorizontalDivider(
+                        modifier = if (LocalIsDarkTheme.current) {
+                            Modifier.alpha(0.8f).padding(vertical = 5.dp)//深色
+                        } else {
+                            Modifier.alpha(0.3f).padding(vertical = 5.dp)//浅色
+                        }
+                    )
+                    //Spacer(modifier = Modifier.height(4.dp))
                     if (taskList.isEmpty()) {
                         Text(stringResource(R.string.home_no_rules_title), style = MaterialTheme.typography.titleLarge) // 当前无任何映射规则
                         Text(stringResource(R.string.home_no_rules_hint), style = MaterialTheme.typography.bodySmall) // 请先在【文件管理&映射】中添加规则
                     } else if (isSyncAllMode) {
                         Text(
                             text = stringResource(R.string.home_all_tasks_title, taskList.size), // 所有任务 (%1$d 个)
-                            style = MaterialTheme.typography.titleLarge
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.W500,
                         )
                     } else if (currentTask != null) {
                         Text(
                             text = stringResource(R.string.home_task_name_prefix) + currentTask.id, // 任务名称: 
                             style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.W500,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
+                        Spacer(modifier = Modifier.height(2.dp))
                         Text(
                             text = stringResource(R.string.home_task_local_prefix) + AndroidDataPathUtil.stripZeroWidth(currentTask.localUri), // 本地目录: 
                             style = MaterialTheme.typography.bodySmall
                         )
                         val (taskServer, taskShare) = serverForTask(currentTask)
+                        Spacer(modifier = Modifier.height(1.dp))
                         Text(
                             text = stringResource(R.string.home_task_remote_prefix) + // 远端目录: 
                                 if (currentTask.protocol == ProtocolType.WEBDAV) {
@@ -528,12 +555,12 @@ fun HomeScreen(
                         )
                     }
                 }
-                Icon(
-                    imageVector = Icons.Default.MoreVert,//Menu
-                    contentDescription = stringResource(R.string.home_switch_task), // 切换任务
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.padding(start = 1.dp, end = 6.dp)
-                )
+                //Icon(
+                    //imageVector = Icons.Default.MoreVert,//Menu
+                    //contentDescription = stringResource(R.string.home_switch_task), // 切换任务
+                    //tint = MaterialTheme.colorScheme.primary,
+                    //modifier = Modifier.padding(start = 1.dp, end = 6.dp)
+                //)
             }
         }
 
@@ -551,7 +578,7 @@ fun HomeScreen(
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.2f)),
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    modifier = Modifier.padding(start = 12.dp, top = 8.dp, bottom = 8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     if (isCheckingDiff) {
@@ -577,7 +604,8 @@ fun HomeScreen(
                     )
                     IconButton(
                         onClick = { refreshTrigger++ },
-                        enabled = !isCheckingDiff && taskList.isNotEmpty()
+                        enabled = !isCheckingDiff && taskList.isNotEmpty(),
+                        modifier = Modifier.padding(end = 6.dp),
                     ) {
                         Icon(
                             imageVector = Icons.Default.Refresh,
@@ -599,8 +627,7 @@ fun HomeScreen(
         /** 执行推送方向，并把需要决策的情况记录到弹窗状态 */
         val runPush: () -> Unit = {
         HomeSyncState.scope.launch {
-                try {
-HomeSyncState.beginOperation()
+                try { HomeSyncState.beginOperation()
                 val tasksToSync = if (isSyncAllMode) taskList else listOfNotNull(currentTask)
                 for ((index, taskItem) in tasksToSync.withIndex()) {
                     // Android 11+ 访问 /Android/data 用带零宽字符的路径（幂等，非受限目录原样返回）
@@ -664,8 +691,7 @@ HomeSyncState.beginOperation()
         /** 执行同步（拉取）方向，并把需要决策的情况记录到弹窗状态 */
         val runPull: () -> Unit = {
         HomeSyncState.scope.launch {
-                try {
-HomeSyncState.beginOperation()
+                try { HomeSyncState.beginOperation()
                 val tasksToSync = if (isSyncAllMode) taskList else listOfNotNull(currentTask)
                 for ((index, taskItem) in tasksToSync.withIndex()) {
                     // Android 11+ 访问 /Android/data 用带零宽字符的路径（幂等，非受限目录原样返回）
@@ -738,7 +764,7 @@ HomeSyncState.beginOperation()
                     logText = msgNoRules
                     return@launch
                 }
-HomeSyncState.beginOperation()
+            HomeSyncState.beginOperation()
                 val (taskServer, taskShare) = serverForTask(taskItem)
                 logText = msgScanningRemote
                 val inspection = SyncInspector.inspect(
@@ -878,25 +904,30 @@ HomeSyncState.beginOperation()
             }
         }
 
-        Text(stringResource(R.string.home_sync_log_title), style = MaterialTheme.typography.titleMedium) // 同步实时日志
-
-        Surface(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 160.dp),
-            // 与「同步任务管理器」卡片同色（surface），保持一致
-            color = MaterialTheme.colorScheme.surface,
-            shape = MaterialTheme.shapes.medium,
-            // 只设 shadowElevation：ElevatedCard 内部只传 shadowElevation，不传 tonalElevation,设了 tonalElevation 会给表面叠一层色调，浅色模式下能看出和 ElevatedCard 不一样
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.2f)),
-            //shadowElevation = 1.dp,//旧阴影，现在改为描边
-        ) {
-            Box(modifier = Modifier.padding(12.dp)) {
-                Text(
-                    text = displayedLogText,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
+        Column() {
+            Text(
+                stringResource(R.string.home_sync_log_title),// 同步实时日志
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.padding(start = 8.dp)
+            )
+            Spacer(modifier = Modifier.height(2.dp))
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 160.dp),
+                color = MaterialTheme.colorScheme.surface,
+                shape = MaterialTheme.shapes.medium,
+                // 只设 shadowElevation：ElevatedCard 内部只传 shadowElevation，不传 tonalElevation,设了 tonalElevation 会给表面叠一层色调，浅色模式下能看出和 ElevatedCard 不一样
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.2f)),
+                //shadowElevation = 1.dp,//旧阴影，现在改为描边
+            ) {
+                Box(modifier = Modifier.padding(12.dp)) {
+                    Text(
+                        text = displayedLogText,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
             }
         }
     }
@@ -912,11 +943,53 @@ HomeSyncState.beginOperation()
                 Column(
                     modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 24.dp, bottom = 12.dp)
                 ) {
-                    Text(
-                        text = stringResource(R.string.home_task_manage_title), // 映射任务管理
-                        style = MaterialTheme.typography.headlineSmall,
-                        modifier = Modifier.padding(bottom = 16.dp)
-                    )
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 16.dp)) {
+                        Text(//标题
+                            text = stringResource(R.string.home_task_manage_title), // 映射任务管理
+                            style = MaterialTheme.typography.headlineSmall,
+                            modifier = Modifier.weight(1f)
+                        )
+                        CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 0.dp) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                IconButton(// 筛选按钮
+                                    onClick = { showTaskManageDialog = false },
+                                    modifier = Modifier.size(36.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Default.FilterAlt,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                                IconButton(// 添加规则
+                                    onClick = { showTaskManageDialog = false },
+                                    modifier = Modifier.size(36.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Default.Add,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                                IconButton(// 搜索按钮
+                                    onClick = { showTaskManageDialog = false },
+                                    modifier = Modifier.size(36.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Default.Search,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
 
                     if (taskList.isEmpty()) {
                         Box(
@@ -964,13 +1037,20 @@ HomeSyncState.beginOperation()
                                 Text(
                                     text = stringResource(R.string.home_task_select_all, taskList.size), // 全选所有任务 (%1$d 个)
                                     modifier = Modifier.padding(12.dp),
+                                    fontWeight = FontWeight.W500,
                                     style = MaterialTheme.typography.bodyMedium,
                                     // 选中态底色是 secondary（偏亮），文字用对比色才看得清
                                     color = if (isSyncAllMode) selectedTextColor() else Color.Unspecified
                                 )
                             }
 
-                            HorizontalDivider()
+                            HorizontalDivider(
+                                modifier = if (LocalIsDarkTheme.current) {
+                                    Modifier.alpha(0.6f).padding(vertical = 2.dp)//深色
+                                } else {
+                                    Modifier.alpha(0.4f).padding(vertical = 2.dp)//浅色
+                                }
+                            )
 
                             taskList.forEach { task ->
                                 val isSelected = !isSyncAllMode && taskUniqueKey(task) == currentTask?.let { taskUniqueKey(it) }
@@ -1011,11 +1091,31 @@ HomeSyncState.beginOperation()
                                                     overflow = TextOverflow.Ellipsis,
                                                     // 选中态底色是 secondary（偏亮），文字用对比色才看得清
                                                     color = if (isSelected) selectedTextColor() else Color.Unspecified,
-                                                    modifier = Modifier.weight(1f, fill = false)
+                                                    fontWeight = FontWeight.W500,
+                                                    modifier = Modifier.weight(1f, fill = true)//靠右
                                                 )
-                                                Spacer(modifier = Modifier.width(8.dp))
+                                                //Spacer(modifier = Modifier.width(0.dp)) //关了能多显示个字
                                                 ProtocolBadge(protocol = task.protocol)
                                             }
+
+                                            HorizontalDivider(
+                                                color = if (isSelected) {
+                                                    if (LocalIsDarkTheme.current) {
+                                                        Color(0xFF636572) // 深色选中
+                                                    } else {
+                                                        Color(0xFF91919F) // 浅色选中
+                                                    }
+                                                } else {
+                                                    MaterialTheme.colorScheme.outlineVariant
+                                                },
+                                                modifier = Modifier
+                                                    .padding(vertical = 2.dp)
+                                                    .alpha(
+                                                        if (LocalIsDarkTheme.current) 1f//深色
+                                                        else 0.5f//浅色
+                                                    )
+                                            )
+
                                             Text(
                                                 text = stringResource(R.string.home_task_local_prefix_short) + AndroidDataPathUtil.stripZeroWidth(task.localUri), // 本地: 
                                                 style = MaterialTheme.typography.bodySmall,

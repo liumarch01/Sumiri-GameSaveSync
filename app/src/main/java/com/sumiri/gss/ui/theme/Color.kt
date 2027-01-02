@@ -9,7 +9,7 @@ val BlueGrey80 = Color(0x4D6098FF)//0x4D80BAFF
 val Pink80 = Color(0xB3FF9B9B)
 // 浅色模式==========
 val Blue40 = Color(0xFF4F98FF)
-val BlueGrey40 = Color(0x4D4F98FF)//0x4D66A8FF
+val BlueGrey40 = Color(0x264F98FF)//0x4D66A8FF
 val Pink40 = Color(0xCCFFB4B4)
 
 /** SMB（深色模式） */

@@ -38,6 +38,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -520,7 +521,7 @@ fun FileManagerScreen(
                     )
                 }
 
-                VerticalDivider(modifier = Modifier.fillMaxHeight())
+                VerticalDivider(modifier = Modifier.fillMaxHeight().alpha(0.7f))
 
                 // ==================== 右窗口: 远端 SMB 目录 (50%) ====================
                 val isRightActive = activePane == 1

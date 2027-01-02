@@ -44,7 +44,7 @@ private val LightColorScheme = lightColorScheme(
     surfaceContainerHigh = Color(0xFFF1F1F1), // 高层级容器：对话框、下拉菜单
     surfaceBright = Color(0xFFFFFFFF), // 亮调表面：文件管理页中「激活」那一侧的面板
     surfaceDim = Color(0xFFF8F8F8), // 暗调表面：文件管理页中「未激活」那一侧的面板
-    surfaceContainerLowest = Color(0xFFE0E0E4), // 最低层容器：任务管理弹窗里的任务卡片（比对话框底 #ECECEC 略深）
+    surfaceContainerLowest = Color(0xFFE8E8EA), // 最低层容器：任务管理弹窗里的任务卡片（比对话框底 #ECECEC 略深）
     surfaceTint = Color.Transparent, // 表面着色：保持透明，填色会让所有容器整体偏色
     outlineVariant = Color(0xFFB5B5BE)//描边颜色
 )

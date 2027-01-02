@@ -19,6 +19,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -418,7 +419,7 @@ fun SettingsScreen(
             )
         }
 
-        HorizontalDivider()
+        HorizontalDivider(Modifier.alpha(0.7f))
 
         // 同一主题作用域内显示，不从组合的 Column 内返回，也不会遮挡开关区域。
         if (showWebdavConcurrentLimitDialog && selectedProtocol == "WEBDAV") {
@@ -475,7 +476,43 @@ fun SettingsScreen(
 
         if (selectedProtocol == "WEBDAV") {
             ListItem(
-                headlineContent = { Text(stringResource(R.string.settings_webdav_concurrent_transfer_title)) }, // WebDAV 并发传输
+                headlineContent = {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(stringResource(R.string.settings_webdav_concurrent_transfer_title)) // WebDAV 并发传输
+                        Icon(
+                            Icons.Default.ArrowDropDown,
+                            contentDescription = null
+                        )
+                    }
+                },
+                supportingContent = { Text(concurrentLimitDesc) }, // 使用 %1$d 层并发传输 (试验版)
+                trailingContent = {
+                    Switch(
+                        checked = webdavConcurrentTransfer,
+                        onCheckedChange = onWebdavConcurrentTransferChanged,
+                        colors = SwitchDefaults.colors(
+                            uncheckedTrackColor = MaterialTheme.colorScheme.surfaceVariant,
+                            uncheckedThumbColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            uncheckedBorderColor = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    )
+                },
+                modifier = Modifier.clickable {
+                    showWebdavConcurrentLimitDialog = true
+                },
+                colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.background)
+            )
+        } else {
+            ListItem(
+                headlineContent = {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(stringResource(R.string.settings_smb_concurrent_transfer_title)) // SMB 并发传输
+                        Icon(
+                            Icons.Default.ArrowDropDown,
+                            contentDescription = null
+                        )
+                    }
+                },
                 supportingContent = { Text(concurrentLimitDesc) }, // 使用 %1$d 层并发传输 (试验版)
                 trailingContent = {
                     Switch(
